@@ -1,0 +1,44 @@
+name: Windows
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  engine:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: choco install ffmpeg -y --no-progress
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          cargo test --release 2>&1 | tee test.log || { grep -E '^error|panicked|FAILED|^test result' -A3 test.log | head -30 | sed 's/^/::error::/'; exit 1; }
+      - name: The made-up edit, end to end
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          cargo build --release && sh tests/end_to_end.sh "${RUNNER_TEMP//\\//}/e2e" 2>&1 | tee e2e.log || { tail -12 e2e.log | sed 's/^/::error::/'; exit 1; }
+      - name: The color chart
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          sh tests/color.sh "${RUNNER_TEMP//\\//}/color" 2>&1 | tee color.log || { tail -12 color.log | sed 's/^/::error::/'; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: vcm, path: target/release/vcm.exe }
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the window
+        run: |
+          set -o pipefail
+          cargo build --release -p vcm-app --features custom-protocol 2>&1 | tee app.log || { grep -E '^error' -A5 app.log | head -30 | sed 's/^/::error::/'; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with: { name: vcm-app, path: target/release/vcm-app.exe }
