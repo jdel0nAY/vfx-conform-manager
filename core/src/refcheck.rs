@@ -36,6 +36,8 @@ pub struct RefReport {
     pub offset: i64,
     pub movie_frames: i64,
     pub cuts: Vec<CutCheck>,
+    /// Jumps in the movie where a see-through layer, such as dust or a glow, starts or ends.
+    pub layers: Vec<i64>,
     /// Cuts in the movie, in sequence frames, that the edit does not have.
     pub extra: Vec<i64>,
 }
@@ -84,9 +86,16 @@ fn changes_at(frames: &[Vec<u8>], f: i64) -> bool {
     difference(&frames[i - 1], &frames[i]) > 2.5 && likeness(&frames[i - 1], &frames[i]) < 0.75
 }
 
-/// The hard cuts of a sequence: where the topmost picture changes shot.
-pub fn edit_cuts(seq: &Sequence) -> Vec<(i64, String)> {
-    let top = |f: i64| seq.tracks.iter().enumerate().rev().filter(|(_, t)| t.enabled).find_map(|(ti, t)| t.clips.iter().position(|c| c.enabled && c.rec_in <= f && f < c.rec_out).map(|ci| (ti, ci)));
+/// Whether the shots below still show. An offline file is taken as solid, or no cut could be checked offline.
+fn see_through(edit: &Edit, c: &Clip) -> bool {
+    let m = &edit.media[c.media];
+    let cuts_out = |e: &String| ["matte", "mask", "key", "extract", "choker"].iter().any(|w| e.to_lowercase().contains(w));
+    matches!(m.kind, MediaKind::Generator(_)) || m.link.as_ref().is_some_and(|l| l.probe.alpha) || c.motion.blend || c.motion.opacity.is_some() || c.effects.iter().any(cuts_out)
+}
+
+/// The hard cuts of a sequence: where the topmost solid picture changes shot.
+pub fn edit_cuts(edit: &Edit, seq: &Sequence) -> Vec<(i64, String)> {
+    let top = |f: i64| seq.tracks.iter().enumerate().rev().filter(|(_, t)| t.enabled).find_map(|(ti, t)| t.clips.iter().position(|c| c.enabled && c.rec_in <= f && f < c.rec_out && !see_through(edit, c)).map(|ci| (ti, ci)));
     let mut points: Vec<i64> = seq.clips().flat_map(|(_, c)| [c.rec_in, c.rec_out]).filter(|f| *f > 0 && *f < seq.duration()).collect();
     points.sort();
     points.dedup();
@@ -102,9 +111,11 @@ pub fn edit_cuts(seq: &Sequence) -> Vec<(i64, String)> {
 }
 
 /// Line the movie up with the edit and compare every cut. `hint` is the offset the timecodes give.
-pub fn compare(seq: &Sequence, frames: &[Vec<u8>], hint: Option<i64>) -> RefReport {
+pub fn compare(edit: &Edit, seq: &Sequence, frames: &[Vec<u8>], hint: Option<i64>) -> RefReport {
     let movie = find_cuts(frames);
-    let cuts = edit_cuts(seq);
+    let cuts = edit_cuts(edit, seq);
+    // An adjustment layer comes through switched off, but it did change the picture.
+    let edge = |f: i64| seq.tracks.iter().flat_map(|t| t.clips.iter().map(move |c| (t.enabled && c.enabled, c))).any(|(on, c)| (on || matches!(edit.media[c.media].kind, MediaKind::Generator(_))) && (c.rec_in == f || c.rec_out == f));
     let mut present = vec![false; frames.len() + 1];
     movie.iter().for_each(|f| present[*f as usize] = true);
     let hits = |o: i64| cuts.iter().filter(|(f, _)| usize::try_from(f + o).ok().and_then(|i| present.get(i)).copied().unwrap_or(false)).count();
@@ -134,7 +145,7 @@ pub fn compare(seq: &Sequence, frames: &[Vec<u8>], hint: Option<i64>) -> RefRepo
             let state = if at(*f) {
                 CutState::Ok
             } else {
-                let near = movie.iter().map(|m| m - offset).filter(|m| (m - f).abs() <= 12 && !taken.contains(m)).min_by_key(|m| (m - f).abs());
+                let near = movie.iter().map(|m| m - offset).filter(|m| (m - f).abs() <= 12 && !taken.contains(m) && !edge(*m)).min_by_key(|m| (m - f).abs());
                 match near {
                     Some(m) => {
                         taken.push(m);
@@ -146,8 +157,8 @@ pub fn compare(seq: &Sequence, frames: &[Vec<u8>], hint: Option<i64>) -> RefRepo
             CutCheck { frame: *f, shot: shot.clone(), state }
         })
         .collect();
-    let extra = movie.iter().map(|m| m - offset).filter(|f| *f > 0 && *f < seq.duration() && !taken.contains(f)).collect();
-    RefReport { offset, movie_frames: frames.len() as i64, cuts: checks, extra }
+    let (layers, extra) = movie.iter().map(|m| m - offset).filter(|f| *f > 0 && *f < seq.duration() && !taken.contains(f)).partition(|f| edge(*f));
+    RefReport { offset, movie_frames: frames.len() as i64, cuts: checks, layers, extra }
 }
 
 /// How alike two small pictures are, from -1 to 1, whatever their brightness and contrast.

@@ -64,6 +64,7 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 ## Limits today
 - AAF: speed changes and effects cannot be read. The check says so for the whole file, not per shot.
 - Final Cut XML speed ramps come through as a constant speed and are flagged on the shot.
+- The movie check looks for a cut wherever the topmost solid picture changes. Layers with a blending mode, transparency, a matte or a key are taken as see-through, going by their settings and effect names; an offline clip is taken as solid.
 - A reference built from footage has no sound, repositions or effects. Give the editor's movie to keep them.
 - The viewer shows layers, moves, dissolves and nests, but not effects or blend modes, and it has no sound.
 - New shots are found for a list with its own shot names, or by the original's file name. A folder name alone (`SH010/comp.0001.exr`) is not used; map those by hand.

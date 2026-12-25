@@ -340,3 +340,28 @@ fn relinking_to_a_trimmed_copy_takes_the_animated_move_along() {
         assert_eq!(FrameRate::FPS_24.frame_at(c.motion.scale.as_ref().unwrap().keys[0].0), 40);
     });
 }
+
+/// A comp has glows, dust and mattes over the shots. They do not hide the cuts under them.
+#[test]
+fn the_movie_check_sees_the_cuts_under_see_through_layers() {
+    let mut glow = clip(4, 0, 90, 0);
+    glow.motion.blend = true;
+    let mut dust = clip(5, 40, 60, 0);
+    dust.motion.blend = true;
+    let mut matte = clip(6, 0, 90, 0);
+    matte.effects = vec!["Track matte".into()];
+    let mut haze = clip(7, 0, 90, 0);
+    haze.motion.opacity = Some(Anim { value: [40.0, 40.0], keys: vec![], eased: false });
+    let mut title = media("title", true);
+    title.kind = MediaKind::Generator("Text".into());
+    let files = ["a", "b", "c", "cover", "glow", "dust", "matte", "haze"].iter().map(|n| media(n, false)).chain([title]).collect();
+    // V2 holds a solid shot over the cut at 70, so that cut cannot show.
+    let s = seq("comp", vec![vec![clip(0, 0, 20, 0), clip(1, 20, 70, 0), clip(2, 70, 90, 0)], vec![clip(3, 65, 80, 0)], vec![glow], vec![dust], vec![matte], vec![haze], vec![clip(8, 0, 90, 0)]]);
+    let e = edit(vec![s], files);
+    // The movie: another picture at 20, 65 and 80, the dust coming on at 40, and a jump at 50 nothing explains.
+    let picture = |n: u32| -> Vec<u8> { (0..64 * 36u32).map(|i| ((i * (n * 37 + 11) + n * 91) % 251) as u8).collect() };
+    let movie: Vec<Vec<u8>> = (0..90).map(|f| picture([20, 40, 50, 65, 80].iter().filter(|c| **c <= f).count() as u32)).collect();
+    let r = refcheck::compare(&e, &e.sequences[0], &movie, None);
+    assert_eq!(r.cuts.iter().map(|c| (c.frame, c.state.clone())).collect::<Vec<_>>(), [20, 65, 80].map(|f| (f, refcheck::CutState::Ok)));
+    assert_eq!((r.layers, r.extra), (vec![40], vec![50]));
+}

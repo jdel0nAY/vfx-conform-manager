@@ -468,7 +468,7 @@ impl Job {
         }
         if let Some(m) = self.movies.get(&seq).filter(|m| !m.frames.is_empty() && same_rate(m.probe.rate, s.rate)) {
             let hint = m.probe.start_tc.map(|tc| s.start_tc - tc).filter(|o| *o >= 0 && *o < m.frames.len() as i64);
-            let r = refcheck::compare(s, &m.frames, hint);
+            let r = refcheck::compare(&self.edit, s, &m.frames, hint);
             if self.media.is_some() || !self.renders.is_empty() {
                 facts.pictures = refcheck::pictures(&self.edit, s, &m.frames, r.offset);
             }
@@ -573,7 +573,10 @@ impl Job {
             };
         }
         if !r.extra.is_empty() {
-            let _ = writeln!(t, "  the movie also jumps at {} place(s) the edit does not cut: {}{}", r.extra.len(), r.extra.iter().take(12).map(|f| s.tc(*f)).collect::<Vec<_>>().join(" "), if r.extra.len() > 12 { " ..." } else { "" });
+            let _ = writeln!(t, "  the movie also jumps at {} place(s) the edit does not cut: {}{}", r.extra.len(), r.extra.iter().take(60).map(|f| s.tc(*f)).collect::<Vec<_>>().join(" "), if r.extra.len() > 60 { " ..." } else { "" });
+        }
+        if !r.layers.is_empty() {
+            let _ = writeln!(t, "  and at {} place(s) where a see-through layer starts or ends, such as dust or a glow", r.layers.len());
         }
         if self.movie_short(seq) > 0 {
             let _ = writeln!(t, "  the movie ends {} frames before the edit", self.movie_short(seq));
