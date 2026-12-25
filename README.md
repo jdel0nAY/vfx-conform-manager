@@ -6,9 +6,18 @@ Any edit in, checked and relinked, then built in After Effects or written out as
 
 ![The wide window: a split of edit and reference over a timeline with thumbnails](docs/timeline.png)
 
+![Remap: shots of the edit on the left, new files on the right, split against the original](docs/remap.png)
+
 Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. **Timeline** widens the window: a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
 
 A file with several sequences, or several files dropped together (one list per reel), shows a list to tick. Everything ticked is checked, built in one After Effects script, or prepped into one version with a folder each. Several reference movies dropped together go to the sequences they are named after.
+
+**New shots** puts VFX renders, comps or graded shots over the footage and keeps the cut:
+
+- Drop their folder once the footage is in. Files are found by shot name (`SH010` is `job_SH_010_comp_v003.exr`), then by the name of the original (`A001C003_graded.mov`). The newest version is used, and a later folder goes over an earlier one.
+- The right frames come from the timecode, the length of the whole original, or the length of the shot. If only equal handles explain the length, the shot is marked to check.
+- **Remap** lists the shots of the edit on one side and the new files on the other. Pick as many files as shots and press Replace, change a version, or go back to the original. Several files that fit one shot are shown, never guessed.
+- **Original** in the viewer shows the old picture; Split and Difference compare with it.
 
 Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: not tried yet on Windows or in a real After Effects.
 
@@ -19,6 +28,7 @@ vcm list  cut.xml
 vcm check cut.edl --ref cut_ref.mov
 vcm ae    cut.xml --media D:\job\footage --ref cut_ref.mov
 vcm prep  cut.xml --media D:\job\footage
+vcm ae    cut.xml --media D:\job\footage --shots D:\job\comps --shots D:\job\grade
 vcm prep  R1.edl R2.edl R3.edl --media D:\job\footage --ref R1.mov --ref R2.mov --ref R3.mov
 ```
 
@@ -40,6 +50,8 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 - Final Cut XML speed ramps come through as a constant speed and are flagged on the shot.
 - A reference built from footage has no sound, repositions or effects. Give the editor's movie to keep them.
 - The viewer shows layers, moves, dissolves and nests, but not effects or blend modes, and it has no sound.
+- The viewer does no colour management: linear EXR looks dark there, and is left to After Effects.
+- New shots are found for a list with its own shot names, or by the original's file name. A folder name alone (`SH010/comp.0001.exr`) is not used; map those by hand.
 - Source files stay as they are; colour is not converted. Log footage looks like log.
 - `.prproj` and `.aep` files are not read yet.
 

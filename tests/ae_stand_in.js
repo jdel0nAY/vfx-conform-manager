@@ -67,7 +67,7 @@ function run(file, exists = () => true, probe = () => ({ width: 640, height: 360
 module.exports = { run };
 
 if (require.main === module) {
-  const log = run(process.argv[2]), runs = JSON.parse(fs.readFileSync(__dirname + "/truth.json")).runs;
+  const log = run(process.argv[2]), runs = JSON.parse(fs.readFileSync(process.env.VCM_RUNS || __dirname + "/truth.json")).runs;
   let bad = 0; const total = runs[runs.length - 1].to + 1, main = log.open;
   for (const r of runs) for (let f = r.from; f <= r.to; f++) {
     const s = log.show(main, f), want = r.start + Math.floor((f - r.from) * r.step);

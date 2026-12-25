@@ -16,6 +16,8 @@ together, such as one list per reel.
 
   --seq N,N        which sequences, as numbered by `list` (default: the first), or `all`
   --media PATH     folder with the footage, or any file in it; leave out to work offline
+  --shots FOLDER   folder with VFX renders, comps or graded shots to put over the footage; repeat it,
+                   a later folder goes over an earlier one
   --ref MOVIE      the editor's reference movie; repeat it for several sequences, each movie goes to
                    the sequence it is named after
   --ref-bars T,B   pixels of burn-in bars to ignore at the top and bottom of that movie
@@ -23,7 +25,7 @@ together, such as one list per reel.
   --size WxH       picture size, for a file that does not say
   --out FOLDER     where to write (default: EDITNAME_conform next to the edit)
   --prefix TEXT    shot name prefix for prep (default SH)
-  --handles N      handles to check for in the shot list (default 8)
+  --handles N      extra frames expected at each end of a shot (default 8)
 
 Footage and received files are only read. Existing files are never overwritten.";
 
@@ -31,6 +33,7 @@ struct Args {
     command: String,
     edits: Vec<PathBuf>,
     refs: Vec<String>,
+    shots: Vec<PathBuf>,
     options: std::collections::HashMap<String, String>,
 }
 
@@ -49,14 +52,18 @@ fn args() -> Result<Args> {
     if edits.is_empty() {
         return Err("give an edit file; see `vcm help`".into());
     }
-    let mut refs = Vec::new();
+    let (mut refs, mut shots) = (Vec::new(), Vec::new());
     let mut options = std::collections::HashMap::new();
     while let Some(k) = it.next() {
-        let name = k.strip_prefix("--").filter(|n| ["seq", "media", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
+        let name = k.strip_prefix("--").filter(|n| ["seq", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
         let value = it.next().ok_or(format!("{k} needs a value"))?;
-        if name == "ref" { refs.push(value) } else { options.insert(name.to_string(), value); }
+        match name {
+            "ref" => refs.push(value),
+            "shots" => shots.push(value.into()),
+            _ => { options.insert(name.to_string(), value); }
+        }
     }
-    Ok(Args { command, edits, refs, options })
+    Ok(Args { command, edits, refs, shots, options })
 }
 
 fn rate(text: &str) -> Result<FrameRate> {
@@ -111,6 +118,10 @@ fn run() -> Result<()> {
     if let Some(p) = opt("media") {
         job.set_media(Some(Path::new(p)))?;
     }
+    let handles = opt("handles").unwrap_or("8").parse().ok().filter(|h| *h >= 0).ok_or("--handles needs a number")?;
+    if !a.shots.is_empty() {
+        job.set_shots(&a.shots, handles, &on)?;
+    }
     if !a.refs.is_empty() {
         for lost in job.set_references(&a.refs, bars, &on)? {
             return Err(format!("{lost} is not named after any sequence; give it alone with --seq"));
@@ -127,7 +138,7 @@ fn run() -> Result<()> {
             println!("Wrote {}\nIn After Effects: File > Scripts > Run Script File, then pick the .jsx", w.dir.display());
         }
         "prep" => {
-            let options = prep::PrepOptions { prefix: opt("prefix").unwrap_or("SH").into(), handles: opt("handles").unwrap_or("8").parse().map_err(|_| "--handles needs a number")? };
+            let options = prep::PrepOptions { prefix: opt("prefix").unwrap_or("SH").into(), handles };
             let w = job.write_prep(&root, &seqs, &options, &on)?;
             print!("{}", w.summary);
             println!("\nWrote {}", w.dir.display());

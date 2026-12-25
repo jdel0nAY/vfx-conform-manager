@@ -326,3 +326,17 @@ fn several_lists_and_sequences_go_out_together() {
     assert!(dir.join("o/_received/Reel_1.edl").exists() && dir.join("o/_received/Reel_2.edl").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn relinking_to_a_trimmed_copy_takes_the_animated_move_along() {
+    with_files("moved", &["b.mov".into()], |dir| {
+        let mut c = clip(0, 0, 10, 100);
+        c.motion.scale = Some(Anim { value: [100.0; 2], keys: vec![(FrameRate::FPS_24.tick_of(100), [100.0; 2]), (FrameRate::FPS_24.tick_of(109), [120.0; 2])], eased: false });
+        let mut e = edit(vec![seq("S", vec![vec![c]])], vec![media("b.mov", false)]);
+        let probe = |_: &str| Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_24), frames: Some(500), start_tc: Some(86460), ..Default::default() });
+        link::link(&mut e, dir, &probe).unwrap();
+        let c = &e.sequences[0].tracks[0].clips[0];
+        assert_eq!(frame(&e, c, 0), 40);
+        assert_eq!(FrameRate::FPS_24.frame_at(c.motion.scale.as_ref().unwrap().keys[0].0), 40);
+    });
+}

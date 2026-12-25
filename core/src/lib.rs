@@ -11,6 +11,7 @@ pub mod read;
 pub mod refcheck;
 pub mod render;
 pub mod screen;
+pub mod swap;
 pub mod write;
 
 pub use craft_timeline::{FrameRate, Tick};

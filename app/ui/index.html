@@ -34,9 +34,16 @@
 
   <section id="sources">
     <div class="src"><button id="media"><b>Footage</b><span></span><em></em></button><button class="x" id="media-x" aria-label="Work offline">&times;</button></div>
+    <div class="src"><button id="shots"><b>New shots</b><span></span><em></em></button><button class="x" id="shots-x" aria-label="Back to the original footage">&times;</button></div>
     <div class="src"><button id="ref"><b>Reference</b><span></span><em></em></button><button class="x" id="ref-x" aria-label="Remove the reference movie">&times;</button></div>
   </section>
 
+  <div id="tabs" role="group" aria-label="Panel" hidden><button id="t-checks">Checks</button><button id="t-remap">Remap</button></div>
+  <section id="remap" hidden>
+    <div class="col"><div class="head"><label for="which">In the edit</label><select id="which"></select></div><ul id="rows" aria-label="Shots in the edit"></ul></div>
+    <div class="col"><div class="head"><label for="find">New files</label><input id="find" placeholder="Filter" spellcheck="false"></div><ul id="files" aria-label="New files"></ul></div>
+    <div id="acts"><button id="swap" class="main">Replace</button><button id="keep">Use original</button><button id="auto">Match by name</button><button id="again">Look for newer</button></div>
+  </section>
   <section id="checks">
     <div id="chips" role="group" aria-label="Show"></div>
     <ul id="list"></ul>
@@ -57,7 +64,7 @@
   <main id="stage">
     <div id="screen"><canvas id="picture"></canvas><div id="names"></div><p id="nopic"></p></div>
     <div id="transport">
-      <div id="modes" role="group" aria-label="What to look at"><button data-m="edit">Edit</button><button data-m="ref">Reference</button><button data-m="split">Split</button><button data-m="diff">Difference</button></div>
+      <div id="modes" role="group" aria-label="What to look at"><button data-m="edit">Edit</button><button data-m="orig">Original</button><button data-m="ref">Reference</button><button data-m="split">Split</button><button data-m="diff">Difference</button></div>
       <button id="prev" title="Previous cut (up arrow)" aria-label="Previous cut"><svg viewBox="0 0 16 16"><path d="M4 3v10M13 3 6 8l7 5z"/></svg></button>
       <button id="play" title="Play (space)" aria-label="Play"><svg viewBox="0 0 16 16"><path class="p" d="M4 2.5 13 8l-9 5.5z"/><path class="s" d="M4 3h3v10H4zM9.5 3h3v10h-3z"/></svg></button>
       <button id="next" title="Next cut (down arrow)" aria-label="Next cut"><svg viewBox="0 0 16 16"><path d="M12 3v10M3 3l7 5-7 5z"/></svg></button>

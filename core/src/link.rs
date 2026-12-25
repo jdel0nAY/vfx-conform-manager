@@ -18,16 +18,16 @@ pub struct LinkReport {
 
 const MOVIES: [&str; 14] = ["mov", "mp4", "mxf", "avi", "mkv", "m4v", "mts", "m2ts", "mpg", "webm", "r3d", "braw", "ari", "arx"];
 
-struct Found {
-    path: String,
+pub(crate) struct Found {
+    pub path: String,
     /// File name in lower case; for a sequence, the part before the number.
     name: String,
-    sequence: bool,
+    pub sequence: bool,
     /// Every numbered file of a sequence.
-    files: Vec<String>,
+    pub files: Vec<String>,
 }
 
-fn scan(root: &Path) -> Result<Vec<Found>> {
+pub(crate) fn scan(root: &Path) -> Result<Vec<Found>> {
     let mut dirs = vec![(root.to_path_buf(), 0)];
     let mut found = Vec::new();
     while let Some((dir, depth)) = dirs.pop() {
@@ -246,6 +246,7 @@ fn place_source(edit: &mut Edit, media: usize, p: &Probe, label: &str, named_shi
     for s in &mut edit.sequences {
         let seq_rate = s.rate;
         for c in s.tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.media == media) {
+            let was = c.clone();
             let fits = |t: Tick, c: &Clip| t >= Tick::ZERO && end.is_none_or(|e| t + c.span(seq_rate) <= e + rate.frame_duration());
             match c.src_in {
                 Some(t) if named_shift != 0 && (told_start.is_none() || p.start_tc.is_none()) => {
@@ -276,6 +277,9 @@ fn place_source(edit: &mut Edit, media: usize, p: &Probe, label: &str, named_shi
                         notes.push(format!("{label}: {:.3} fps in a {:.3} fps list; the source timecode was converted. Check {}", rate.as_f64(), seq_rate.as_f64(), c.name));
                     }
                 }
+            }
+            if was.src_in.is_some() && c.src_in != was.src_in {
+                crate::swap::follow(c, &was, seq_rate);
             }
             if c.src_in.is_some_and(|t| !fits(t, c)) {
                 past_end += 1;

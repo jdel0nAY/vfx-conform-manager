@@ -10,6 +10,12 @@ py(out + "/Teaser_v07.xml"); py(out + "/slip.xml", "2")  # the reference has one
 vcm = root + "/target/release/vcm"
 subprocess.run([vcm, "prep", out + "/slip.xml", "--media", out + "/footage", "--out", out + "/ref"], check=True, stdout=subprocess.DEVNULL)
 shutil.move(glob.glob(out + "/ref/Prep/v001/*REF_clean.mp4")[0], out + "/Teaser_v07_ref.mp4")
+sys.path.insert(0, here); from make_media import W, H, frame
+os.makedirs(out + "/vfx"); shots = {"A001C001_test_comp_v001": 9, "A001C001_test_comp_v002": 10, "C003C002_test_graded_v001": 11}
+for n, k in shots.items():  # whole plates with another picture, in two versions
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-r", "24", "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", f"{out}/vfx/{n}.mov"], stdin=subprocess.PIPE)
+    for i in range(300): p.stdin.write(frame(k, i))
+    p.stdin.close(); p.wait()
 open(out + "/broken.edl", "w").write("hello\n")
 
 env = {**os.environ, "TAURI_AUTOMATION": "true", "TAURI_WEBVIEW_AUTOMATION": "true"}
@@ -70,6 +76,20 @@ try:
     click("all"); click("prep"); idle(); idle(); expect("both sequences in one package", text("status"), "Package v002 is ready")
     expect("a folder each", " ".join(sorted(os.listdir(out + "/Teaser_v07_conform/Prep/v002"))), "Teaser_v07 Teaser_v07_30s")
     drop("Teaser_v07.xml", "slip.xml"); expect("opens two files together", text("file") + ", " + text("ticked"), "2 edits, 4 of 4 sequences go out"); shot("two_files")
+    drop("Teaser_v07.xml"); drop("footage"); drop("vfx"); time.sleep(1); expect("a second folder is new shots", text("shots"), "New shots vfx 22 of 36 replaced")
+    row = lambda n: js("const r=document.querySelectorAll('#rows li')[arguments[0]];return r.innerText.replace(/\\s+/g,' ')", n)
+    pick = lambda side, n, ctrl=False: js("document.querySelectorAll('#'+arguments[0]+' li')[arguments[1]].dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:arguments[2]}))", side, n, ctrl)
+    pick("rows", 0); time.sleep(.6); expect("newest version", row(0), "A001C001_test_comp_v002.mov"); keep()
+    js("document.querySelector('[data-m=orig]').click()"); time.sleep(.6); expect("the original is another picture", str(moved() > 5), "True"); js("document.querySelector('[data-m=split]').click()"); time.sleep(.6); expect("split against it", text("names"), "Edit Original"); shot("remap")
+    js("document.querySelector('[data-m=edit]').click()"); js("const s=document.querySelector('#rows li select');s.value=s.options[1].value;s.dispatchEvent(new Event('change'))"); idle(); time.sleep(.6)
+    expect("another version", row(0), "A001C001_test_comp_v001.mov"); expect("shows in the viewer", str(moved() > .3), "True")
+    click("keep"); idle(); expect("back to the original", row(0), "Original, kept by hand")
+    click("auto"); idle(); expect("by name again", row(0), "comp_v002.mov")
+    pick("rows", 1, True); pick("files", 0); pick("files", 2, True); expect("two and two", text("swap") + str(js("return document.getElementById('swap').disabled")), "Replace 2 shotsFalse")
+    click("swap"); idle(); expect("replaced in order", row(0) + row(1), "comp_v001.mov"); expect("both", row(1), "graded_v001.mov")
+    pick("files", 0); pick("files", 1, True); pick("rows", 0); expect("one shot and two files is refused", str(js("return document.getElementById('swap').disabled")), "True")
+    click("ae"); idle(); expect("builds with the new shots", str("A001C001_test_comp_v001.mov" in open(sorted(glob.glob(out + "/Teaser_v07_conform/AfterEffects/*/*.jsx"))[-1]).read()), "True")
+    click("shots-x"); idle(); expect("all original again", text("shots"), "VFX, comps or graded shots")
     click("wide"); time.sleep(1); expect("goes small again", str("wide" in js("return document.getElementById('app').className")), "False")
 finally:
     if s: req("DELETE", s)

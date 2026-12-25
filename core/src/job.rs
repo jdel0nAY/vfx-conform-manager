@@ -5,6 +5,7 @@ use crate::refcheck::{self, Bars, CutState, RefReport};
 use crate::*;
 use serde::Serialize;
 use crate::screen::Screen;
+use crate::swap::{self, Choice, Render};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -30,12 +31,40 @@ struct Facts {
     pictures: Vec<(Clip, f64)>,
 }
 
+/// What a person decided for one clip; without it the best file is found by name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    /// The original stays.
+    Keep,
+    /// This file, by path.
+    File(String),
+}
+
+/// One clip and the new file on it.
+#[derive(Clone, Default)]
+struct Swap {
+    track: usize,
+    clip: usize,
+    /// The original file.
+    plate: String,
+    /// Index into the new files.
+    file: Option<usize>,
+    /// Several fit.
+    could: Vec<usize>,
+    by_hand: bool,
+    sure: bool,
+    note: String,
+}
+
 pub struct Job {
     /// The files opened together, such as one list per reel.
     pub paths: Vec<PathBuf>,
     asked: ReadOptions,
     /// As read, before any linking.
     received: Edit,
+    /// Linked to its own footage, before any new shots.
+    plain: Arc<Edit>,
+    /// What everything is checked and written from.
     pub edit: Arc<Edit>,
     /// The sequence being looked at.
     pub seq: usize,
@@ -44,6 +73,15 @@ pub struct Job {
     media: Option<PathBuf>,
     link: Option<link::LinkReport>,
     notes: Vec<String>,
+    /// Folders with renders, comps and graded shots; a later one goes over an earlier one.
+    shots: Vec<PathBuf>,
+    renders: Vec<Render>,
+    handles: i64,
+    /// By (sequence, track, clip).
+    picks: BTreeMap<(usize, usize, usize), Pick>,
+    swaps: Vec<Vec<Swap>>,
+    /// What is worth saying about the new shots, for each sequence.
+    new_flags: Vec<Vec<Flag>>,
     movies: BTreeMap<usize, Movie>,
     facts: Vec<Facts>,
 }
@@ -85,7 +123,7 @@ impl Job {
     /// `asked` is what the person said about the files; it is only used where they are silent.
     pub fn open(paths: &[PathBuf], asked: ReadOptions) -> Result<Job> {
         let (received, from) = read_all(paths, &asked)?;
-        let mut job = Job { paths: paths.into(), asked, edit: Arc::default(), received, seq: 0, from, media: None, link: None, notes: vec![], movies: BTreeMap::new(), facts: vec![] };
+        let mut job = Job { paths: paths.into(), asked, plain: Arc::default(), edit: Arc::default(), received, seq: 0, from, media: None, link: None, notes: vec![], shots: vec![], renders: vec![], handles: 8, picks: BTreeMap::new(), swaps: vec![], new_flags: vec![], movies: BTreeMap::new(), facts: vec![] };
         job.seq = job.main_sequences().first().copied().or(job.received.sequences.iter().position(|s| s.duration() > 0)).ok_or("this file has no picture edit in it")?;
         job.refresh()?;
         Ok(job)
@@ -168,13 +206,113 @@ impl Job {
         let link = self.media.as_deref().map(|m| link::link(&mut edit, m, &media::probe)).transpose()?;
         self.notes = link::settle_offline(&mut edit);
         self.link = link;
-        self.edit = Arc::new(edit);
-        self.facts = (0..self.edit.sequences.len()).map(|i| self.look(i)).collect();
+        self.plain = Arc::new(edit);
+        self.remap(None);
         Ok(())
     }
+
+    /// Folders with new shots, all of them; an empty list goes back to the original footage. The same
+    /// list again looks for newer versions.
+    pub fn set_shots(&mut self, folders: &[PathBuf], handles: i64, tick: Progress) -> Result<()> {
+        let (renders, notes) = swap::find(folders, &media::probe, tick)?;
+        if !folders.is_empty() && renders.is_empty() {
+            return Err(format!("there are no movies or image sequences in there{}", notes.first().map(|n| format!(": {n}")).unwrap_or_default()));
+        }
+        (self.shots, self.renders, self.handles) = (folders.into(), renders, handles);
+        // A choice whose file is gone is no choice any more.
+        self.picks.retain(|_, p| match p {
+            Pick::File(f) => self.renders.iter().any(|r| r.path == *f),
+            Pick::Keep => !self.renders.is_empty(),
+        });
+        self.remap(None);
+        Ok(())
+    }
+    /// Files for clips (track, position) of the sequence being looked at, in the same order; one file can
+    /// go on several clips, like a graded movie of the whole edit.
+    pub fn replace(&mut self, clips: &[(usize, usize)], files: &[String]) -> Result<()> {
+        if clips.is_empty() || files.is_empty() || (files.len() != 1 && files.len() != clips.len()) {
+            return Err(format!("{} shots and {} files: pick as many files as shots", clips.len(), files.len()));
+        }
+        if let Some(f) = files.iter().find(|f| !self.renders.iter().any(|r| r.path == **f)) {
+            return Err(format!("{f} is not in the folders of new shots"));
+        }
+        self.decide(clips, |i| Some(Pick::File(files[i.min(files.len() - 1)].clone())))
+    }
+    /// Back to the original footage.
+    pub fn restore(&mut self, clips: &[(usize, usize)]) -> Result<()> {
+        self.decide(clips, |_| Some(Pick::Keep))
+    }
+    /// Forget what was decided by hand; the names decide again.
+    pub fn automatic(&mut self, clips: &[(usize, usize)]) -> Result<()> {
+        self.decide(clips, |_| None)
+    }
+    fn decide(&mut self, clips: &[(usize, usize)], what: impl Fn(usize) -> Option<Pick>) -> Result<()> {
+        let seq = self.seq;
+        if clips.iter().any(|(t, c)| self.plain.sequences[seq].tracks.get(*t).is_none_or(|t| *c >= t.clips.len())) {
+            return Err("that clip is not in this sequence".into());
+        }
+        for (i, (t, c)) in clips.iter().enumerate() {
+            match what(i) {
+                Some(p) => self.picks.insert((seq, *t, *c), p),
+                None => self.picks.remove(&(seq, *t, *c)),
+            };
+        }
+        self.remap(Some(seq));
+        Ok(())
+    }
+    /// Lay the new shots over the footage, then check again: everything, or one sequence and what holds it.
+    fn remap(&mut self, only: Option<usize>) {
+        let mut edit = (*self.plain).clone();
+        let mut flags = vec![Vec::new(); edit.sequences.len()];
+        self.swaps = vec![Vec::new(); edit.sequences.len()];
+        if !self.renders.is_empty() {
+            for (seq, s) in self.plain.sequences.iter().enumerate() {
+                for (track, at, c) in s.tracks.iter().enumerate().flat_map(|(t, k)| k.clips.iter().enumerate().map(move |(i, c)| (t, i, c))) {
+                    let pick = self.picks.get(&(seq, track, at));
+                    let mut row = Swap { track, clip: at, plate: write::file_label(&self.plain, c), by_hand: pick.is_some(), sure: true, ..Default::default() };
+                    match pick {
+                        Some(Pick::Keep) => {}
+                        Some(Pick::File(f)) => row.file = self.renders.iter().position(|r| r.path == *f),
+                        None => match swap::choose(&self.plain, seq, c, &self.renders, self.handles) {
+                            Choice::Nothing => {}
+                            Choice::This(one) => row.file = Some(one),
+                            Choice::Ask(could) => {
+                                row.could = could;
+                                let names: Vec<_> = row.could.iter().map(|i| self.renders[*i].path.clone()).collect();
+                                row.note = if names.len() > 1 { format!("{} new files could be this shot", names.len()) } else { "One new file, and several shots from the same original".into() };
+                                flags[seq].push(Flag { level: Level::WillChange, track: track + 1, frame: c.cut, clip: c.name.clone(), what: row.note.clone(), action: format!("The original is kept until you choose\n{}", names.join("\n")) });
+                            }
+                        },
+                    }
+                    if let Some(r) = row.file.map(|i| &self.renders[i]) {
+                        let f = swap::fit(&self.plain, seq, c, r, self.handles);
+                        swap::put(&mut edit, (seq, track, at), r, &f, &mut flags[seq]);
+                        row.sure = f.sure;
+                        row.note = f.note.map(|n| n.1).unwrap_or_default();
+                    }
+                    self.swaps[seq].push(row);
+                }
+            }
+        }
+        self.edit = Arc::new(edit);
+        let again = |i: usize| only.is_none_or(|o| i == o || self.edit.sequences[i].clips().any(|(_, c)| matches!(self.edit.media[c.media].kind, MediaKind::Nested(_))));
+        let mut before = std::mem::take(&mut self.facts);
+        self.facts = (0..self.edit.sequences.len())
+            .map(|i| match before.get_mut(i) {
+                Some(f) if !again(i) => std::mem::take(f),
+                _ => self.look_with(i, flags[i].clone()),
+            })
+            .collect();
+        self.new_flags = flags;
+    }
     fn look(&self, seq: usize) -> Facts {
+        self.look_with(seq, self.new_flags[seq].clone())
+    }
+    fn look_with(&self, seq: usize, new: Vec<Flag>) -> Facts {
         let s = &self.edit.sequences[seq];
-        let mut facts = Facts { flags: preflight::check(&self.edit, seq), ..Default::default() };
+        let mut facts = Facts { flags: new, ..Default::default() };
+        facts.flags.extend(preflight::check(&self.edit, seq));
+        facts.flags.sort_by(|a, b| b.level.cmp(&a.level).then(a.frame.cmp(&b.frame)).then(a.track.cmp(&b.track)));
         if self.paths.len() > 1 {
             // Remarks about one file do not belong to the others.
             let others: Vec<String> = self.paths.iter().enumerate().filter(|(n, _)| *n != self.from[seq]).map(|(_, p)| format!("{}: ", file_name(&p.to_string_lossy()))).collect();
@@ -183,7 +321,7 @@ impl Job {
         if let Some(m) = self.movies.get(&seq).filter(|m| !m.frames.is_empty() && same_rate(m.probe.rate, s.rate)) {
             let hint = m.probe.start_tc.map(|tc| s.start_tc - tc).filter(|o| *o >= 0 && *o < m.frames.len() as i64);
             let r = refcheck::compare(s, &m.frames, hint);
-            if self.media.is_some() {
+            if self.media.is_some() || !self.renders.is_empty() {
                 facts.pictures = refcheck::pictures(&self.edit, s, &m.frames, r.offset);
             }
             facts.cuts = Some(r);
@@ -193,7 +331,9 @@ impl Job {
     /// Pictures of the sequence being looked at. It has its own copy, so it can work during a long job.
     pub fn screen(&self) -> Screen {
         let movie = self.movies.get(&self.seq).map(|m| crate::screen::Movie { path: m.path.clone(), probe: m.probe.clone(), bars: m.bars, offset: self.offset(self.seq) });
-        Screen::new(self.edit.clone(), self.seq, movie)
+        let mut s = Screen::new(self.edit.clone(), self.seq, movie);
+        s.before = self.plain.clone();
+        s
     }
     fn offset(&self, seq: usize) -> i64 {
         self.facts[seq].cuts.as_ref().map_or(0, |r| r.offset)
@@ -241,6 +381,19 @@ impl Job {
             t.push_str("\nFootage: offline\n");
         }
         self.notes.iter().for_each(|m| { let _ = writeln!(t, "  note      {m}"); });
+        if !self.renders.is_empty() {
+            let rows = &self.swaps[seq];
+            let _ = writeln!(t, "\nNew shots: {} of {} replaced, {} unclear", rows.iter().filter(|r| r.file.is_some()).count(), rows.len(), rows.iter().filter(|r| !r.could.is_empty()).count());
+            for r in rows {
+                let c = &self.plain.sequences[seq].tracks[r.track].clips[r.clip];
+                let what = match r.file {
+                    Some(i) => format!("{} -> {}{}", r.plate, self.renders[i].label, if r.by_hand { " (by hand)" } else { "" }),
+                    None if !r.could.is_empty() => format!("{} could be {}", r.plate, r.could.iter().map(|i| self.renders[*i].label.as_str()).collect::<Vec<_>>().join(" or ")),
+                    None => continue,
+                };
+                let _ = writeln!(t, "  V{} {} {what}", r.track + 1, s.tc(c.cut));
+            }
+        }
         let count = |l| facts.flags.iter().filter(|f| f.level == l).count();
         let _ = writeln!(t, "\nCheck for After Effects: {} risky, {} will change", count(Level::Risky), count(Level::WillChange));
         for f in &facts.flags {
@@ -266,7 +419,7 @@ impl Job {
         if self.movie_short(seq) > 0 {
             let _ = writeln!(t, "  the movie ends {} frames before the edit", self.movie_short(seq));
         }
-        if self.media.is_some() {
+        if self.media.is_some() || !self.renders.is_empty() {
             let bad: Vec<_> = facts.pictures.iter().filter(|x| x.1 < ALIKE).collect();
             let _ = writeln!(t, "  picture: {} of {} linked shots look like the movie", facts.pictures.len() - bad.len(), facts.pictures.len());
             bad.iter().for_each(|(c, v)| { let _ = writeln!(t, "  DIFFERENT {} {} (likeness {v:.2})", s.tc(c.cut), c.name); });
@@ -367,6 +520,42 @@ impl Job {
         Ok(t)
     }
 
+    fn shots_view(&self) -> ShotsView {
+        let rows = &self.swaps[self.seq];
+        let row = |r: &Swap| {
+            let c = &self.plain.sequences[self.seq].tracks[r.track].clips[r.clip];
+            let state = match r.file {
+                Some(_) if r.sure => "new",
+                Some(_) => "check",
+                None if !r.could.is_empty() => "unclear",
+                None => "original",
+            };
+            ShotRow {
+                track: r.track,
+                clip: r.clip,
+                name: c.name.clone(),
+                plate: r.plate.clone(),
+                cut: c.cut,
+                tc: self.edit.sequences[self.seq].tc(c.cut),
+                frames: c.len(),
+                file: r.file,
+                versions: r.file.map_or(vec![], |i| swap::versions(&self.renders, i)),
+                could: r.could.clone(),
+                by_hand: r.by_hand,
+                state,
+                note: r.note.clone(),
+            }
+        };
+        let mut out: Vec<ShotRow> = rows.iter().map(row).collect();
+        out.sort_by_key(|r| (r.cut, r.track));
+        ShotsView {
+            folders: self.shots.iter().map(|p| p.display().to_string()).collect(),
+            replaced: rows.iter().filter(|r| r.file.is_some()).count(),
+            rows: out,
+            files: self.renders.iter().enumerate().map(|(i, r)| FileView { path: r.path.clone(), label: r.label.clone(), version: r.version, frames: r.frames(), size: format!("{}x{}", r.probe.width, r.probe.height), used: rows.iter().filter(|x| x.file == Some(i)).count() }).collect(),
+        }
+    }
+
     /// What a window needs to draw.
     pub fn view(&self) -> View {
         let s = &self.edit.sequences[self.seq];
@@ -412,7 +601,7 @@ impl Job {
             }
         }
         let tracks = s.tracks.iter().enumerate().map(|(t, track)| {
-            let clips = track.clips.iter().map(|c| {
+            let clips = track.clips.iter().enumerate().map(|(at, c)| {
                 let m = &self.edit.media[c.media];
                 let mut state = if self.link.is_some() && m.is_file() && m.link.is_none() { "missing" } else { "ok" };
                 for i in items.iter().filter(|i| i.track == t + 1 && i.frame == c.cut) {
@@ -420,7 +609,7 @@ impl Job {
                         state = i.kind;
                     }
                 }
-                Block { from: c.rec_in, to: c.rec_out, cut: c.cut, name: c.name.clone(), tc: s.tc(c.cut), state, enabled: c.enabled && track.enabled, offline: !matches!(m.kind, MediaKind::Black | MediaKind::Color(_) | MediaKind::Nested(_)) && m.link.is_none(), source: write::file_label(&self.edit, c), source_tc: timecode(write::source_tc(&self.edit, s, c, c.cut.clamp(c.rec_in, c.rec_out - 1)), s.rate, s.drop) }
+                Block { from: c.rec_in, to: c.rec_out, cut: c.cut, name: c.name.clone(), tc: s.tc(c.cut), state, enabled: c.enabled && track.enabled, new: self.swaps[self.seq].iter().any(|r| r.track == t && r.clip == at && r.file.is_some()), offline: !matches!(m.kind, MediaKind::Black | MediaKind::Color(_) | MediaKind::Nested(_)) && m.link.is_none(), source: write::file_label(&self.edit, c), source_tc: timecode(write::source_tc(&self.edit, s, c, c.cut.clamp(c.rec_in, c.rec_out - 1)), s.rate, s.drop) }
             });
             clips.collect()
         });
@@ -466,6 +655,7 @@ impl Job {
             drop: s.drop,
             tracks: tracks.collect(),
             media: self.link.as_ref().zip(self.media.as_ref()).map(|(l, p)| MediaView { path: p.display().to_string(), linked: l.linked.len(), total: l.linked.len() + l.missing.len() + l.ambiguous.len() }),
+            shots: (!self.renders.is_empty()).then(|| self.shots_view()),
             reference: self.movies.get(&self.seq).map(|m| {
                 let ok = facts.cuts.as_ref().map_or(0, |r| r.count(|c| *c == CutState::Ok));
                 RefView { path: m.path.clone(), compared: facts.cuts.is_some(), ok, total: facts.cuts.as_ref().map_or(0, |r| r.cuts.len()), fps: m.probe.rate.map(fps).unwrap_or_default() }
@@ -510,6 +700,7 @@ pub struct View {
     pub drop: bool,
     pub tracks: Vec<Vec<Block>>,
     pub media: Option<MediaView>,
+    pub shots: Option<ShotsView>,
     pub reference: Option<RefView>,
     pub items: Vec<Item>,
     pub out: String,
@@ -528,6 +719,42 @@ pub struct SeqView {
     /// Cuts or pictures that do not match the reference.
     pub off: usize,
 }
+/// The new shots: the clips on one side, the files on the other.
+#[derive(Clone, Debug, Serialize)]
+pub struct ShotsView {
+    pub folders: Vec<String>,
+    pub replaced: usize,
+    pub rows: Vec<ShotRow>,
+    pub files: Vec<FileView>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct ShotRow {
+    pub track: usize,
+    pub clip: usize,
+    pub name: String,
+    pub plate: String,
+    pub cut: i64,
+    pub tc: String,
+    pub frames: i64,
+    /// Index into `files`; also in `versions` (newest first) and `could`.
+    pub file: Option<usize>,
+    pub versions: Vec<usize>,
+    pub could: Vec<usize>,
+    pub by_hand: bool,
+    /// `new`, `check` (its place is an assumption), `unclear` or `original`.
+    pub state: &'static str,
+    pub note: String,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct FileView {
+    pub path: String,
+    pub label: String,
+    pub version: Option<u32>,
+    pub frames: i64,
+    pub size: String,
+    /// How many clips show it.
+    pub used: usize,
+}
 /// One clip on the small timeline.
 #[derive(Clone, Debug, Serialize)]
 pub struct Block {
@@ -539,6 +766,8 @@ pub struct Block {
     /// `ok`, `change`, `risky` or `missing`.
     pub state: &'static str,
     pub enabled: bool,
+    /// Shows a new file.
+    pub new: bool,
     /// No picture: a file that is not linked, or a title.
     pub offline: bool,
     pub source: String,

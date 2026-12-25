@@ -77,6 +77,28 @@ async fn set_media(app: AppHandle, path: Option<PathBuf>) -> Result<View> {
     change(app, move |job, _| opened(job)?.set_media(path.as_deref())).await
 }
 
+/// Every folder with new shots, in order; none goes back to the original footage.
+#[tauri::command]
+async fn set_shots(app: AppHandle, paths: Vec<PathBuf>, handles: i64) -> Result<View> {
+    change(app, move |job, tick| opened(job)?.set_shots(&paths, handles.max(0), tick)).await
+}
+
+/// `files` go on the clips; without any, `original` says whether the footage or the names decide.
+#[tauri::command]
+async fn remap(app: AppHandle, clips: Vec<(usize, usize)>, files: Vec<String>, original: bool) -> Result<View> {
+    change(app, move |job, _| {
+        let j = opened(job)?;
+        if !files.is_empty() {
+            j.replace(&clips, &files)
+        } else if original {
+            j.restore(&clips)
+        } else {
+            j.automatic(&clips)
+        }
+    })
+    .await
+}
+
 /// No paths removes the movie. Several go to the sequences they are named after.
 #[tauri::command]
 async fn set_reference(app: AppHandle, paths: Vec<String>, top: u32, bottom: u32) -> Result<View> {
@@ -122,9 +144,9 @@ async fn look(screen: Arc<Mutex<Option<Screen>>>, f: impl FnOnce(&mut Screen) ->
     .map_err(|_| "this picture could not be made".to_string())?
 }
 
-/// The edit and, if there is one, the reference movie at the same frame. `seq` guards against a late answer.
+/// The edit, the edit with its original footage and the reference movie at the same frame, as asked. `seq` guards against a late answer.
 #[tauri::command]
-async fn picture(state: State<'_, App>, seq: usize, frame: i64, width: u32, edit: bool, reference: bool) -> Result<tauri::ipc::Response> {
+async fn picture(state: State<'_, App>, seq: usize, frame: i64, width: u32, edit: bool, original: bool, reference: bool) -> Result<tauri::ipc::Response> {
     look(state.screen.clone(), move |s| {
         if s.seq != seq {
             return Err("the sequence changed".into());
@@ -132,6 +154,9 @@ async fn picture(state: State<'_, App>, seq: usize, frame: i64, width: u32, edit
         let mut v = Vec::new();
         if edit {
             v.push(s.edit(frame, width.clamp(64, 1920))?);
+        }
+        if original {
+            v.push(s.original(frame, width.clamp(64, 1920))?);
         }
         if reference {
             v.extend(s.reference(frame, width.clamp(64, 1920)));
@@ -238,7 +263,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_rate, build_ae, build_prep, stop, show_last, pick, first, is_folder])
+        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_rate, build_ae, build_prep, stop, show_last, pick, first, is_folder])
         .run(tauri::generate_context!());
     if let Err(e) = run {
         eprintln!("the window could not start: {e}");

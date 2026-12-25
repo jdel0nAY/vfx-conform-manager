@@ -2,9 +2,9 @@
 
 ## Without an Adobe app
 1. `cargo test`: readers, Prep, linking, After Effects data.
-2. `cargo build --release && tests/end_to_end.sh`: 240 made-up frames, each carrying its own number, compared with `tests/truth.json` in both reference movies and in the After Effects script (run in a stand-in, which is not After Effects). It also builds two edits in one script, and checks that the viewer shows the right movie frame 300 times, in order and jumping around.
+2. `cargo build --release && tests/end_to_end.sh`: 240 made-up frames, each carrying its own number, compared with `tests/truth.json` in both reference movies and in the After Effects script (run in a stand-in, which is not After Effects). It puts made-up renders over three shots (a newer version, a speed change in the render, a backwards shot from a grade) and checks every frame again. It also builds two edits in one script, and checks that the viewer shows the right movie frame 300 times, in order and jumping around.
 3. Optional, local only: `VCM_SOLO=folder cargo test --release --test refcheck -- --ignored --nocapture sol_levante`. The folder holds `anim.mov` (Netflix Open Content, `SolLevante_Animatics_ver1_H264.mov`, CC BY 4.0) and `SolLevante_Animatics_ver1_H264.otio` from github.com/darbyjohnston/otio-oc-examples.
-4. The window, on Linux: build `vcm-app` (see the readme), then `xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session python3 tests/drive_window.py NEW_FOLDER MEDIA_FOLDER`. It opens, links, compares, steps, plays, builds, stops halfway, and makes packages of one and of several sequences. It needs `webkit2gtk-driver`. The file dialogs are not covered.
+4. The window, on Linux: build `vcm-app` (see the readme), then `xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session python3 tests/drive_window.py NEW_FOLDER MEDIA_FOLDER`. It opens, links, compares, steps, plays, builds, stops halfway, makes packages of one and of several sequences, and replaces shots by name, by version and by hand. It needs `webkit2gtk-driver`. The file dialogs are not covered.
 
 ## In the real After Effects, on Windows (not done yet)
 Write down the After Effects version first.
@@ -18,7 +18,8 @@ Write down the After Effects version first.
 8. Run a file full of foreign effects (a Resolve XML with a Crop, a Premiere XML with third-party effects): it opens with no error and the shots carry markers.
 9. Run an edit with a clip that has three or more position keys: the motion path is straight between keys (After Effects can curve them by itself; the script switches that off).
 10. Build two sequences in one script: two comps in one folder, each with its own reference layer, footage imported once.
-11. After all of that passes: the same on a real edit with its reference movie. Keep its files and pictures out of this repository.
+11. Put a folder of renders over the edit, one as EXR with handles and a timecode: the comp shows the right frames, and the layer keeps its cut and its move.
+12. After all of that passes: the same on a real edit with its reference movie. Keep its files and pictures out of this repository.
 Evidence: the check output, one screenshot of the timeline, the version number.
 
 ## Not covered yet

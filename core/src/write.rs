@@ -6,7 +6,7 @@ use craft_timeline::fx::Standard;
 use craft_timeline::interchange as ix;
 use craft_timeline::{FrameRate, Report, Tick};
 
-fn start_of(m: &Media) -> Option<(i64, FrameRate)> {
+pub(crate) fn start_of(m: &Media) -> Option<(i64, FrameRate)> {
     m.link.as_ref().and_then(|l| Some((l.probe.start_tc?, l.probe.rate?))).or(m.start_tc.zip(m.rate))
 }
 

@@ -44,6 +44,8 @@ struct Reader {
 /// Keeps a few files open, so playing and stepping forward do not search again.
 pub struct Screen {
     edit: Arc<Edit>,
+    /// The same edit with its original footage.
+    pub before: Arc<Edit>,
     pub seq: usize,
     pub movie: Option<Movie>,
     readers: Vec<Reader>,
@@ -51,11 +53,17 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(edit: Arc<Edit>, seq: usize, movie: Option<Movie>) -> Screen {
-        Screen { edit, seq, movie, readers: Vec::new() }
+        Screen { before: edit.clone(), edit, seq, movie, readers: Vec::new() }
     }
     /// The edit at sequence frame `f`, at most `width` pixels wide.
     pub fn edit(&mut self, f: i64, width: u32) -> Result<Image> {
-        let edit = self.edit.clone();
+        self.flat(self.edit.clone(), f, width)
+    }
+    /// The same frame with the original footage.
+    pub fn original(&mut self, f: i64, width: u32) -> Result<Image> {
+        self.flat(self.before.clone(), f, width)
+    }
+    fn flat(&mut self, edit: Arc<Edit>, f: i64, width: u32) -> Result<Image> {
         let s = edit.sequences.get(self.seq).ok_or("no such sequence")?;
         let mut image = self.compose(&edit, self.seq, f, (width as f64 / s.width as f64).min(1.0), 0);
         // What no layer covers is black.

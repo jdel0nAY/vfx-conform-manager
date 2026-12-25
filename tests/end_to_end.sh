@@ -20,5 +20,12 @@ cp "$W/truth.edl" "$W/second.edl"; cp "$P/truth_v001_REF_clean.mp4" "$W/truth_re
 "$VCM" ae "$W/truth.edl" "$W/second.edl" --media "$W/media" --ref "$W/second_ref.mp4" --ref "$W/truth_ref.mp4" --out "$W/ae4" > "$W/ae4.log"
 [ "$(grep -c "5 of 5 cuts on the frame" "$W/ae4.log")" = 2 ]
 node tests/ae_stand_in.js "$W"/ae4/AfterEffects/v001/*_build.jsx 2
+# New shots over the plates: the right file, the right version, the right frames.
+python3 tests/make_renders.py "$W/new"
+"$VCM" prep "$W/truth.edl" --media "$W/media" --shots "$W/new/comp" --shots "$W/new/grade" --fps 24 --size 640x360 --out "$W/swap" > "$W/swap.log"
+grep -q "New shots: 3 of 6 replaced, 0 unclear" "$W/swap.log"
+VCM_RUNS="$W/new/pictures.json" python3 tests/check_movie.py "$W/swap/Prep/v001/truth_v001_REF_clean.mp4"
+"$VCM" ae "$W/truth.edl" --media "$W/media" --shots "$W/new/comp" --shots "$W/new/grade" --fps 24 --size 640x360 --out "$W/swap" > /dev/null
+VCM_RUNS="$W/new/script.json" node tests/ae_stand_in.js "$W"/swap/AfterEffects/v001/*_build.jsx
 VCM_TRUTH="$W" cargo test -q --release -p vcm-core --test screen -- --ignored --nocapture | grep "viewer:"
 echo "all good: $W"
