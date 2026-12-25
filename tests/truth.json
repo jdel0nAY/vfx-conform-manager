@@ -1,0 +1,8 @@
+{"comment": "By hand from truth.edl: sequence frames from..to show clip, starting at source frame, stepping by step (floor).",
+ "runs": [
+  {"from": 0,   "to": 47,  "clip": 1, "name": "A001C001_test.mov", "start": 48,  "step": 1},
+  {"from": 48,  "to": 95,  "clip": 2, "name": "B002C007_test.mov", "start": 29,  "step": 1},
+  {"from": 96,  "to": 143, "clip": 3, "name": "C003C002_test.mov", "start": 12,  "step": 0.5},
+  {"from": 144, "to": 167, "clip": 1, "name": "A001C001_test.mov", "start": 192, "step": 0},
+  {"from": 168, "to": 191, "clip": 2, "name": "B002C007_test.mov", "start": 96,  "step": 2},
+  {"from": 192, "to": 239, "clip": 3, "name": "C003C002_test.mov", "start": 155, "step": -1}]}

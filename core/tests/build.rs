@@ -1,0 +1,280 @@
+//! Prep, linking and the After Effects data on edits that are awkward on purpose.
+use vcm_core::*;
+
+fn media(name: &str, still: bool) -> Media {
+    let mut m = Media::new(MediaKind::File, name);
+    m.path = Some(format!("D:\\foot\\{name}"));
+    m.rate = Some(FrameRate::FPS_24);
+    m.size = Some((1920, 1080));
+    m.duration = Some(FrameRate::FPS_24.tick_of(1000));
+    m.start_tc = Some(86400);
+    m.still = still;
+    m
+}
+/// Found on disk and known to be solid, unless told otherwise.
+fn linked(name: &str, width: u32, height: u32, alpha: bool) -> Media {
+    let mut m = media(name, false);
+    m.link = Some(Linked { path: format!("/f/{name}"), sequence: false, probe: Probe { width, height, rate: Some(FrameRate::FPS_24), frames: Some(1000), start_tc: Some(86400), audio: false, alpha } });
+    m
+}
+fn clip(media: usize, a: i64, b: i64, src: i64) -> Clip {
+    Clip { name: format!("c{media}"), reel: None, media, rec_in: a, rec_out: b, cut: a, fade_in: 0, fade_out: 0, transition: None, src_in: Some(FrameRate::FPS_24.tick_of(src)), src_tc: None, speed: 1.0, reverse: false, hold: false, ramp: false, enabled: true, fit: false, motion: Motion::default(), effects: vec![], shot: None }
+}
+fn seq(name: &str, tracks: Vec<Vec<Clip>>) -> Sequence {
+    Sequence { name: name.into(), rate: FrameRate::FPS_24, width: 1920, height: 1080, start_tc: 86400, drop: false, tracks: tracks.into_iter().map(|clips| Track { enabled: true, clips }).collect(), audio_clips: 0, nested: false }
+}
+fn edit(sequences: Vec<Sequence>, media: Vec<Media>) -> Edit {
+    Edit { sequences, media, ..Default::default() }
+}
+fn frame(e: &Edit, c: &Clip, f: i64) -> i64 {
+    let _ = e;
+    FrameRate::FPS_24.frame_at(c.source_at(f, FrameRate::FPS_24).unwrap())
+}
+/// (shot, track, in, out, first source frame)
+fn table(e: &Edit) -> Vec<(String, usize, i64, i64, i64)> {
+    let mut v: Vec<_> = e.sequences[0].clips().map(|(t, c)| (c.shot.clone().unwrap(), t, c.rec_in, c.rec_out, frame(e, c, c.rec_in))).collect();
+    v.sort_by_key(|x| (x.2, x.1));
+    v
+}
+
+#[test]
+fn a_full_frame_shot_above_becomes_a_cut_on_one_track() {
+    let e = edit(vec![seq("S", vec![vec![clip(0, 0, 100, 10)], vec![clip(1, 40, 60, 500)]])], vec![media("a.mov", false), linked("b.mov", 1920, 1080, false)]);
+    let (p, changes) = prep::prepare(&e, 0, &Default::default());
+    assert_eq!(table(&p), [("SH_0010".into(), 0, 0, 40, 10), ("SH_0020".into(), 0, 40, 60, 500), ("SH_0030".into(), 0, 60, 100, 70)]);
+    assert_eq!(changes.len(), 1);
+}
+
+#[test]
+fn a_layer_that_lets_the_picture_through_stays_a_layer() {
+    let mut top = clip(1, 40, 60, 500);
+    top.motion.opacity = Some(Anim { value: [50.0, 50.0], keys: vec![], eased: false });
+    let mut keyed = clip(1, 70, 80, 500);
+    keyed.effects.push("Ultra Key".into());
+    let e = edit(vec![seq("S", vec![vec![clip(0, 0, 100, 10)], vec![top, keyed]])], vec![media("a.mov", false), linked("b.mov", 1920, 1080, false)]);
+    let (p, _) = prep::prepare(&e, 0, &Default::default());
+    assert_eq!(table(&p).iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("SH_0010", 0), ("SH_0010_L02", 1), ("SH_0010_L03", 1)]);
+}
+
+#[test]
+fn nests_open_and_titles_and_disabled_clips_go_with_a_reason() {
+    let mut nest = Media::new(MediaKind::Nested(1), "Nest");
+    nest.duration = None;
+    let title = Media::new(MediaKind::Generator("Title".into()), "Title");
+    let mut off = clip(0, 0, 10, 0);
+    off.enabled = false;
+    // The nest shows its frames 5..45 at 100..140; its cut is at 20.
+    let outer = seq("Outer", vec![vec![clip(0, 0, 100, 0), clip(2, 100, 140, 5)], vec![off, clip(3, 50, 60, 0)]]);
+    let inner = seq("Inner", vec![vec![clip(0, 0, 20, 300), clip(1, 20, 60, 700)]]);
+    let e = edit(vec![outer, inner], vec![media("a.mov", false), media("b.mov", false), nest, title]);
+    let (p, changes) = prep::prepare(&e, 0, &Default::default());
+    assert_eq!(table(&p).iter().map(|r| (r.2, r.3, r.4)).collect::<Vec<_>>(), [(0, 100, 0), (100, 115, 305), (115, 140, 700)]);
+    assert_eq!(p.sequences[0].tracks.len(), 1);
+    for reason in ["switched off", "title", "opened"] {
+        assert!(changes.iter().any(|c| c.what.contains(reason)), "{reason}: {changes:?}");
+    }
+}
+
+#[test]
+fn reversed_clip_cut_in_two_keeps_its_frames() {
+    let mut r = clip(0, 0, 100, 200); // shows 299 down to 200
+    r.reverse = true;
+    let e = edit(vec![seq("S", vec![vec![r.clone()], vec![clip(1, 40, 60, 0)]])], vec![media("a.mov", false), linked("b.mov", 1920, 1080, false)]);
+    let (p, _) = prep::prepare(&e, 0, &Default::default());
+    for (_, c) in p.sequences[0].clips().filter(|(_, c)| c.media == 0) {
+        for f in c.rec_in..c.rec_out {
+            assert_eq!(frame(&p, c, f), frame(&e, &r, f));
+        }
+    }
+}
+
+#[test]
+fn package_reads_back_the_same_dissolves_included() {
+    let mut a = clip(0, 0, 55, 10);
+    a.name = "a".into();
+    let mut b = clip(1, 45, 100, 495);
+    (b.fade_in, b.cut) = (10, 50);
+    let mut f = clip(0, 110, 150, 300);
+    f.fade_out = 12;
+    let e = edit(vec![seq("S", vec![vec![a, b, f]])], vec![media("a.mov", false), linked("b.mov", 1920, 1080, false)]);
+    let (p, _) = prep::prepare(&e, 0, &Default::default());
+    let want: Vec<_> = table(&p).iter().map(|r| (r.2, r.3, r.4)).collect();
+    let (xml, lost) = write::xml(&p, &p.sequences[0], "S").unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+    let back = read::read_bytes(xml.as_bytes(), Some("xml"), "S", None, &ReadOptions::default()).unwrap();
+    let got: Vec<_> = back.sequences[0].clips().map(|(_, c)| (c.rec_in, c.rec_out, frame(&back, c, c.rec_in))).collect();
+    assert_eq!(got, want);
+    let c: Vec<_> = back.sequences[0].clips().map(|(_, c)| (c.fade_in, c.fade_out, c.cut)).collect();
+    assert_eq!(c, [(0, 0, 0), (10, 0, 50), (0, 12, 110)]);
+    assert_eq!(back.media[0].start_tc, Some(86400));
+    let list = write::edl(&p, &p.sequences[0], 0, "S");
+    let back = read::read_bytes(list.as_bytes(), Some("edl"), "S", None, &ReadOptions { rate: Some(FrameRate::FPS_24), size: None }).unwrap();
+    let got: Vec<_> = back.sequences[0].clips().map(|(_, c)| (c.rec_in, c.rec_out, c.src_tc.unwrap() - 86400)).collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn linking_never_guesses_between_two_files_and_follows_timecode() {
+    let dir = std::env::temp_dir().join(format!("vcm-link-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("one")).unwrap();
+    std::fs::create_dir_all(dir.join("two")).unwrap();
+    for f in ["one/a.mov", "two/A.mov", "one/b.mov", "one/A003C007_0412_R1.mov"] {
+        std::fs::write(dir.join(f), "").unwrap();
+    }
+    for n in 5..9 {
+        std::fs::write(dir.join(format!("one/sh.{n:04}.exr")), "").unwrap();
+    }
+    let mut reel = media("take 7", false);
+    reel.path = None;
+    reel.reel = Some("A003C007".into());
+    let mut e = edit(vec![seq("S", vec![vec![clip(0, 0, 10, 100), clip(1, 10, 20, 100), clip(2, 20, 30, 100), clip(3, 30, 34, 0), clip(4, 40, 50, 0)]])], vec![media("a.mov", false), media("b.mov", false), reel, media("sh.0005.exr", false), media("gone.mov", false)]);
+    e.media[3].start_tc = None;
+    // b.mov on disk is a trimmed copy that starts 60 frames later.
+    let probe = |p: &str| Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_24), frames: Some(500), start_tc: Some(if p.ends_with("b.mov") { 86460 } else { 86400 }), audio: false, alpha: false });
+    // Pointing at one file is pointing at its folder.
+    let r = link::link(&mut e, &dir, &probe).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(r.ambiguous.iter().map(|a| (a.0.as_str(), a.1.len())).collect::<Vec<_>>(), [("a.mov", 2)]);
+    assert_eq!(r.missing, ["gone.mov"]);
+    assert!(e.media[0].link.is_none());
+    assert_eq!(frame(&e, &e.sequences[0].tracks[0].clips[1], 10), 40);
+    assert!(e.media[2].link.as_ref().unwrap().path.ends_with("A003C007_0412_R1.mov"));
+    let l = e.media[3].link.as_ref().unwrap();
+    assert!(l.sequence && l.probe.frames == Some(4));
+}
+
+#[test]
+fn offline_timecode_only_media_gets_a_usable_placeholder() {
+    let mut e = read::read_bytes(b"TITLE: \xc3\xa9 \"q\"\n001 A001 V C 01:00:10:00 01:00:12:00 00:00:00:00 00:00:02:00\n* FROM CLIP NAME: a\n002 A001 V C 01:00:20:00 01:00:22:00 00:00:02:00 00:00:04:00\n* FROM CLIP NAME: a\n", Some("edl"), "x", None, &ReadOptions { rate: Some(FrameRate::FPS_24), size: Some((1920, 1080)) }).unwrap();
+    assert_eq!(link::settle_offline(&mut e).len(), 1);
+    let c = &e.sequences[0].tracks[0].clips;
+    assert_eq!((frame(&e, &c[0], 0), frame(&e, &c[1], 48)), (0, 240));
+    let js = ae::script(&e, 0, None).unwrap();
+    assert!(js.is_ascii() && js.contains("\\u00e9 \\\"q\\\""));
+}
+
+// ---- Found in review, each with the input that failed ----
+
+#[test]
+fn a_shot_under_something_see_through_is_kept() {
+    let mut nest = Media::new(MediaKind::Nested(1), "Nest");
+    nest.duration = None;
+    let mut fitted = clip(3, 80, 90, 0);
+    fitted.fit = true;
+    let mut fast_nest = clip(2, 60, 70, 0);
+    fast_nest.speed = 2.0;
+    let s = seq("S", vec![vec![clip(0, 0, 20, 0), clip(0, 20, 40, 100), clip(0, 60, 70, 200), clip(0, 80, 90, 300)], vec![clip(1, 0, 20, 0), clip(4, 20, 40, 0), fast_nest, fitted]]);
+    let e = edit(vec![s, seq("N", vec![vec![clip(0, 5, 8, 0)]])], vec![linked("a.mov", 1920, 1080, false), linked("alpha.mov", 1920, 1080, true), nest, linked("tall.mov", 1080, 1920, false), media("offline.mov", false)]);
+    let (p, _) = prep::prepare(&e, 0, &Default::default());
+    assert_eq!(p.sequences[0].tracks[0].clips.iter().filter(|c| c.media == 0).count(), 4);
+}
+
+#[test]
+fn a_dissolve_on_an_upper_layer_stays_with_its_shot() {
+    let mut a = clip(1, 0, 55, 10);
+    a.motion.opacity = Some(Anim { value: [50.0; 2], keys: vec![], eased: false });
+    let mut b = clip(2, 45, 100, 500);
+    (b.fade_in, b.cut) = (10, 50);
+    let e = edit(vec![seq("S", vec![vec![clip(0, 0, 45, 0)], vec![a, b]])], vec![linked("x.mov", 1920, 1080, false), linked("a.mov", 1920, 1080, false), linked("b.mov", 1920, 1080, false)]);
+    let (p, _) = prep::prepare(&e, 0, &Default::default());
+    let track = |m: usize| p.sequences[0].clips().find(|(_, c)| c.media == m).unwrap().0;
+    assert_eq!((track(0), track(1), track(2)), (0, 1, 1));
+}
+
+#[test]
+fn edl_from_black_does_not_become_a_cross_dissolve() {
+    let o = ReadOptions { rate: Some(FrameRate::FPS_24), size: None };
+    let e = read::read_bytes(b"TITLE: x\n001 AAA V C 01:00:00:00 01:00:02:00 01:00:00:00 01:00:02:00\n* FROM CLIP NAME: a.mov\n002 BL V C 00:00:00:00 00:00:00:00 01:00:02:00 01:00:02:00\n002 BBB V D 024 01:00:00:00 01:00:02:00 01:00:02:00 01:00:04:00\n* FROM CLIP NAME: a.mov\n", Some("edl"), "x", None, &o).unwrap();
+    let c: Vec<_> = e.sequences[0].clips().map(|(_, c)| (c.rec_in, c.rec_out, c.fade_in, c.name.clone())).collect();
+    assert_eq!(c, [(0, 48, 0, "a.mov".into()), (48, 96, 24, "BBB".into())]);
+}
+
+#[test]
+fn edl_drop_frame_lines_do_not_move_the_record_side() {
+    let o = ReadOptions { rate: Some(FrameRate::FPS_29_97), size: None };
+    let e = read::read_bytes(b"TITLE: x\nFCM: DROP FRAME\n001 AAA V C 01:00:00:00 01:00:02:00 01:00:00:00 01:00:02:00\nFCM: NON-DROP FRAME\n002 BBB V C 01:00:00:00 01:00:02:00 01:00:02:00 01:00:04:00\n", Some("edl"), "x", None, &o).unwrap();
+    assert_eq!(e.sequences[0].duration(), 120);
+    assert!(e.notes.iter().any(|n| n.contains("drop-frame")));
+}
+
+#[test]
+fn edl_keeps_reversed_dissolves_and_fades_to_black() {
+    let mut r = clip(0, 0, 55, 200);
+    r.reverse = true;
+    let mut b = clip(1, 45, 100, 400);
+    b.fade_in = 10;
+    b.fade_out = 12;
+    let e = edit(vec![seq("S", vec![vec![r, b]])], vec![linked("a.mov", 1920, 1080, false), linked("b.mov", 1920, 1080, false)]);
+    let text = write::edl(&e, &e.sequences[0], 0, "S");
+    let back = read::read_bytes(text.as_bytes(), Some("edl"), "S", None, &ReadOptions { rate: Some(FrameRate::FPS_24), size: None }).unwrap();
+    let c: Vec<_> = back.sequences[0].clips().map(|(_, c)| (c.rec_in, c.rec_out, c.src_tc.unwrap() - 86400, c.fade_in, c.fade_out, c.reverse)).collect();
+    assert_eq!(c, [(0, 55, 200, 0, 0, true), (45, 100, 400, 10, 12, false)], "{text}");
+}
+
+fn with_files(tag: &str, files: &[String], check: impl Fn(&std::path::Path)) {
+    let dir = std::env::temp_dir().join(format!("vcm-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    files.iter().for_each(|f| std::fs::write(dir.join(f), "").unwrap());
+    check(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+fn plain(_: &str) -> Result<Probe> {
+    Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_24), frames: Some(1), ..Default::default() })
+}
+
+#[test]
+fn a_numbered_still_is_that_still() {
+    with_files("still", &["IMG_1001.png", "IMG_1002.png", "IMG_1003.png"].map(String::from), |dir| {
+        let one = |still| edit(vec![seq("S", vec![vec![clip(0, 0, 50, 0)]])], vec![media("IMG_1003.png", still)]);
+        let mut e = one(true);
+        link::link(&mut e, dir, &plain).unwrap();
+        let l = e.media[0].link.as_ref().unwrap();
+        assert!(l.path.ends_with("IMG_1003.png") && !l.sequence);
+        // Nothing says it is a still, and three files cannot fill 50 frames: ask.
+        let mut e = one(false);
+        assert_eq!(link::link(&mut e, dir, &plain).unwrap().ambiguous.len(), 1);
+        assert!(e.media[0].link.is_none());
+    });
+}
+
+#[test]
+fn a_sequence_delivered_with_handles_is_lined_up_by_number() {
+    let files: Vec<String> = (1001..1061).map(|n| format!("E005_comp.{n}.png")).collect();
+    with_files("seq", &files, |dir| {
+        let mut m = media("E005_comp.1011.png", false);
+        m.start_tc = None;
+        let mut e = edit(vec![seq("S", vec![vec![clip(0, 0, 20, 5)]])], vec![m]);
+        let r = link::link(&mut e, dir, &plain).unwrap();
+        assert_eq!(frame(&e, &e.sequences[0].tracks[0].clips[0], 0), 15, "{r:?}");
+        assert!(e.media[0].link.as_ref().unwrap().sequence && !r.notes.is_empty());
+    });
+}
+
+#[test]
+fn a_longer_name_is_not_a_match() {
+    with_files("prefix", &["scene_01_old_grade.mov".into()], |dir| {
+        let mut e = edit(vec![seq("S", vec![vec![clip(0, 0, 20, 5)]])], vec![media("scene_01.mov", false)]);
+        assert_eq!(link::link(&mut e, dir, &plain).unwrap().missing, ["scene_01.mov"]);
+    });
+}
+
+#[test]
+fn source_timecode_of_a_double_rate_file_is_counted_not_timed() {
+    with_files("double", &["hs.mov".into()], |dir| {
+        let r = FrameRate::FPS_29_97;
+        let mut e = read::read_bytes(b"TITLE: x\n001 AX V C 01:00:10:00 01:00:12:00 01:00:00:00 01:00:02:00\n* FROM CLIP NAME: hs.mov\n", Some("edl"), "x", None, &ReadOptions { rate: Some(r), size: None }).unwrap();
+        let probe = |_: &str| Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_59_94), frames: Some(5000), start_tc: Some(3600 * 60), audio: false, alpha: false });
+        link::link(&mut e, dir, &probe).unwrap();
+        assert_eq!(FrameRate::FPS_59_94.frame_at(e.sequences[0].tracks[0].clips[0].src_in.unwrap()), 600);
+    });
+}
+
+#[test]
+fn trouble_inside_a_nest_is_flagged() {
+    let mut inner = clip(0, 0, 50, 0);
+    inner.effects.push("Ultra Key".into());
+    inner.ramp = true;
+    let e = edit(vec![seq("S", vec![vec![clip(1, 0, 50, 0)]]), seq("N", vec![vec![inner]])], vec![media("a.mov", false), Media::new(MediaKind::Nested(1), "Nest")]);
+    let flags = preflight::check(&e, 0);
+    assert_eq!(flags.iter().filter(|f| f.level == preflight::Level::Risky && f.clip == "c1 > c0").count(), 2, "{flags:?}");
+}

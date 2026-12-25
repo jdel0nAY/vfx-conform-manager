@@ -1,0 +1,18 @@
+//! VFX Conform Manager core: no window, no host application. Reads edits, checks them, links
+//! footage and writes what After Effects and the conform package need.
+pub mod ae;
+pub mod link;
+pub mod media;
+pub mod model;
+pub mod preflight;
+pub mod prep;
+pub mod read;
+pub mod refcheck;
+pub mod render;
+pub mod write;
+
+pub use craft_timeline::{FrameRate, Tick};
+pub use model::*;
+pub use read::{ReadOptions, read_edit};
+
+pub type Result<T> = std::result::Result<T, String>;

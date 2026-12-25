@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["core", "cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# One pinned commit for every craft crate. Move it on purpose, with the whole test suite.
+craft-timeline = { git = "https://github.com/storytold/craft-libs", rev = "1fa78b2a55c187f40c3ef4dcf5a52d9228525255", features = ["xml", "otio"] }
+craft-aaf = { git = "https://github.com/storytold/craft-libs", rev = "1fa78b2a55c187f40c3ef4dcf5a52d9228525255" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

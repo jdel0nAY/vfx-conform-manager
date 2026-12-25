@@ -1,0 +1,23 @@
+# How to verify
+
+## Without an Adobe app
+1. `cargo test`: readers, Prep, linking, After Effects data.
+2. `cargo build --release && tests/end_to_end.sh`: 240 made-up frames, each carrying its own number, compared with `tests/truth.json` in both reference movies and in the After Effects script (run in a stand-in, which is not After Effects).
+3. Optional, local only: `VCM_SOLO=folder cargo test --release --test refcheck -- --ignored --nocapture sol_levante`. The folder holds `anim.mov` (Netflix Open Content, `SolLevante_Animatics_ver1_H264.mov`, CC BY 4.0) and `SolLevante_Animatics_ver1_H264.otio` from github.com/darbyjohnston/otio-oc-examples.
+
+## In the real After Effects, on Windows (not done yet)
+Write down the After Effects version first.
+1. Make the media: `python tests/make_media.py C:\vcm-test\media`, copy `tests/truth.edl` to `C:\vcm-test`.
+2. `vcm prep` then `vcm ae` as in `tests/end_to_end.sh`, with `--ref` set to the clean reference.
+3. New empty project in After Effects. File > Scripts > Run Script File, pick `truth_v001_build.jsx`.
+4. Expect: no alert; one folder "Truth test (conform)"; one comp, 240 frames, starting at 01:00:00:00; six shots plus a locked, switched-off guide layer. One Undo removes all of it.
+5. Render the comp to `ae.mp4` (H.264, 640x360, 24 fps) and run `python tests/check_movie.py ae.mp4`. **Pass: 240 frames, 0 wrong.**
+6. Switch the reference layer on, set it to Difference: the picture stays black apart from compression noise.
+7. Run an edit offline (no `--media`): placeholders appear, and Replace Footage on one keeps the timing.
+8. Run a file full of foreign effects (a Resolve XML with a Crop, a Premiere XML with third-party effects): it opens with no error and the shots carry markers.
+9. Run an edit with a clip that has three or more position keys: the motion path is straight between keys (After Effects can curve them by itself; the script switches that off).
+10. After all of that passes: the same on a real edit with its reference movie. Keep its files and pictures out of this repository.
+Evidence: the check output, one screenshot of the timeline, the version number.
+
+## Not covered yet
+Real After Effects, Windows paths on a real drive, ProRes/MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.
