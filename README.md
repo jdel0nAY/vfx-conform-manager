@@ -28,7 +28,7 @@ A file with several sequences, or several files dropped together (one list per r
 - A show's own OpenColorIO config (`.ocio`, `.ocioz`) can be used instead.
 - A graded Rec.709 or sRGB file stays exactly as it is. Source files are never changed.
 
-Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: not tried yet on Windows or in a real After Effects.
+Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: every push is built and tested on Windows, but the window has only been used on Linux so far, and nothing has run in a real After Effects yet.
 
 The same engine runs from the command line:
 
@@ -43,7 +43,7 @@ vcm ae    cut.xml --media D:\job\footage --shots D:\job\comps --shots D:\job\gra
 vcm prep  R1.edl R2.edl R3.edl --media D:\job\footage --ref R1.mov --ref R2.mov --ref R3.mov
 ```
 
-Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and OpenTimelineIO. Needs `ffmpeg` and `ffprobe` next to the program or on the PATH, or a folder in `VCM_FFMPEG_DIR`.
+Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and OpenTimelineIO. Needs `ffmpeg` and `ffprobe` (tested with 6.1 and 9.1) next to the program or on the PATH, or a folder in `VCM_FFMPEG_DIR`.
 
 **prep** writes `EDITNAME_conform/Prep/v001/`: one EDL per track, one XML, a shot list with handles, a clean reference movie and one with the data in bars added above and below the picture.
 

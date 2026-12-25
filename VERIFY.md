@@ -7,6 +7,8 @@
 4. Optional, local only: `VCM_SOLO=folder cargo test --release --test refcheck -- --ignored --nocapture sol_levante`. The folder holds `anim.mov` (Netflix Open Content, `SolLevante_Animatics_ver1_H264.mov`, CC BY 4.0) and `SolLevante_Animatics_ver1_H264.otio` from github.com/darbyjohnston/otio-oc-examples.
 5. The window, on Linux: build `vcm-app` (see the readme), then `xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session python3 tests/drive_window.py NEW_FOLDER MEDIA_FOLDER`. It opens, links, compares, steps, plays, builds, stops halfway, makes packages of one and of several sequences, replaces shots by name, by version and by hand, and sets color for a folder. It needs `webkit2gtk-driver`. The file dialogs are not covered.
 
+Every push also runs steps 1 to 3 on a Windows machine at GitHub, with the ffmpeg of the day, and builds the window there (`.github/workflows/windows.yml`).
+
 ## In the real After Effects, on Windows (not done yet)
 Write down the After Effects version first.
 1. Make the media: `python tests/make_media.py C:\vcm-test\media`, copy `tests/truth.edl` to `C:\vcm-test`.
