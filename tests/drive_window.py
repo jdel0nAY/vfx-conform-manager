@@ -1,5 +1,5 @@
 """Drives the real window (Linux, WebKitWebDriver): open, link, compare, build, stop, prep.
-Usage: xvfb-run -a dbus-run-session python3 tests/drive_window.py EMPTY_FOLDER MEDIA_FOLDER [screenshot.png]"""
+Usage: xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session python3 tests/drive_window.py EMPTY_FOLDER MEDIA_FOLDER [SCREENSHOT_FOLDER]"""
 import base64, glob, json, os, shutil, subprocess, sys, time, urllib.request
 here = os.path.dirname(os.path.abspath(__file__)); root = os.path.dirname(here)
 out, media = map(os.path.abspath, sys.argv[1:3])
@@ -27,7 +27,14 @@ def idle():
         if not js("return document.getElementById('open').disabled"): return
         time.sleep(.2)
     raise SystemExit("the window stayed busy")
-def drop(p): js("window.__TAURI__.event.emit('tauri://drag-drop',{paths:[arguments[0]],position:{x:9,y:9}})", out + "/" + p); idle()
+def drop(*p): js("window.__TAURI__.event.emit('tauri://drag-drop',{paths:arguments[0],position:{x:9,y:9}})", [out + "/" + n for n in p]); idle()
+def shot(n):
+    if len(sys.argv) > 3: time.sleep(.3); open(f"{sys.argv[3]}/{n}.png", "wb").write(base64.b64decode(req("GET", s + "/screenshot")))
+def key(k): js("document.dispatchEvent(new KeyboardEvent('keydown',{key:arguments[0],bubbles:true}))", k); time.sleep(.35)
+# Average colour difference between the picture on screen now and the one kept before.
+KEEP = "const c=document.getElementById('picture');const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;"
+def keep(): js(KEEP + "window.kept=d")
+def moved(): return js(KEEP + "let n=0;if(!window.kept||kept.length!==d.length)return -1;for(let i=0;i<d.length;i+=4)n+=Math.abs(d[i]-kept[i])+Math.abs(d[i+1]-kept[i+1])+Math.abs(d[i+2]-kept[i+2]);return n/(d.length/4*3)")
 bad = 0
 def expect(what, got, want):
     global bad; ok = want in got; bad += not ok
@@ -39,14 +46,31 @@ try:
     drop("Teaser_v07.xml"); expect("opens", text("facts"), "640x360 24 fps 00:00:39:12"); expect("flags", text("chips"), "Risky 5 Will change 3")
     drop("footage"); expect("links", text("media"), "3 of 4 linked")
     drop("Teaser_v07_ref.mp4"); expect("compares", text("ref"), "32 of 33 cuts match"); expect("finds the late cut", text("list"), "Movie cuts 2 frames later")
-    if len(sys.argv) > 3:
-        js("document.querySelector('#list li:nth-child(2)').click()"); time.sleep(.3)
-        open(sys.argv[3], "wb").write(base64.b64decode(req("GET", s + "/screenshot")))
+    js("document.querySelector('#list li:nth-child(2)').click()"); shot("small")
+    expect("lists both sequences", text("ticked"), "2 of 2 sequences go out")
+    click("wide"); time.sleep(1.5); expect("opens wide", js("return document.getElementById('app').className"), "wide")
+    expect("the list and the playhead agree", text("tc"), "01:00:04:23")
+    keep(); key("ArrowRight"); expect("steps one frame", text("tc"), "01:00:05:00"); expect("and shows another picture", str(moved() > 0.5), "True")
+    key("ArrowLeft"); expect("and the same one when stepping back", str(moved()), "0")
+    js("document.querySelector('[data-m=split]').click()"); time.sleep(.6); shot("split"); js("document.querySelector('[data-m=diff]').click()"); time.sleep(.6)
+    dark = lambda: js(KEEP + "let n=0;for(let i=0;i<d.length;i+=4)n+=d[i]+d[i+1]+d[i+2];return n/(d.length/4*3)")
+    good = dark()
+    js("[...document.querySelectorAll('#list li')].find(l=>l.innerText.includes('frames later')).click()"); time.sleep(.8); shot("late_cut"); late = dark()
+    expect(f"difference is dark on a good shot ({good:.1f}) and lit where the cut is late ({late:.1f})", str(late > 5 * good and good < 4), "True")
+    js("document.querySelector('[data-m=edit]').click()"); key("Home"); click("play"); time.sleep(2); click("play"); f = text("tc"); print("     played two seconds to", f)
+    expect("plays in real time", str("01:00:01:18" <= f <= "01:00:02:12"), "True")
+    js("[...document.querySelectorAll('#list li')].find(l=>l.innerText.includes('K010C004')).click()"); time.sleep(.6); expect("says what is offline", text("names"), "Offline: K010C004_pickup.mov")
+    js("document.querySelector('#list li:nth-child(1)').click()"); time.sleep(2.5); shot("wide")
+    js("document.querySelectorAll('#seqlist input')[1].click()"); expect("one sequence can stay home", text("ae"), "Build 1 for After Effects")
     click("ae"); idle(); expect("builds the script", text("status"), "Script v001 is ready")
     click("prep"); time.sleep(.6); click("act"); idle(); expect("stops", text("status"), "Nothing was kept"); expect("leaves no half package", str(glob.glob(out + "/Teaser_v07_conform/Prep/*")), "[]")
     click("prep"); idle(); expect("makes the package", text("status"), "Package v001 is ready"); expect("files", str(len(os.listdir(out + "/Teaser_v07_conform/Prep/v001"))), "7")
-    js("const s=document.getElementById('seq');s.value=1;s.dispatchEvent(new Event('change'))"); idle(); expect("changes sequence", text("facts"), "00:00:10:20")
+    js("document.querySelectorAll('#seqlist button')[1].click()"); idle(); expect("changes sequence", text("facts"), "00:00:10:20")
     expect("a file another sequence uses is not missing here", str("Missing" in text("chips")), "False")
+    click("all"); click("prep"); idle(); idle(); expect("both sequences in one package", text("status"), "Package v002 is ready")
+    expect("a folder each", " ".join(sorted(os.listdir(out + "/Teaser_v07_conform/Prep/v002"))), "Teaser_v07 Teaser_v07_30s")
+    drop("Teaser_v07.xml", "slip.xml"); expect("opens two files together", text("file") + ", " + text("ticked"), "2 edits, 4 of 4 sequences go out"); shot("two_files")
+    click("wide"); time.sleep(1); expect("goes small again", str("wide" in js("return document.getElementById('app').className")), "False")
 finally:
     if s: req("DELETE", s)
     driver.terminate()

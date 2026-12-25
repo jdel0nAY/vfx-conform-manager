@@ -217,6 +217,8 @@ pub struct Probe {
     pub audio: bool,
     /// The picture has transparency.
     pub alpha: bool,
+    /// Untagged HD, to be read as Rec. 709.
+    pub assume_709: bool,
 }
 
 /// Frames per second as timecode counts them (24 for 23.976).

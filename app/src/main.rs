@@ -8,12 +8,16 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use vcm_core::job::{Job, View, Written};
 use vcm_core::refcheck::Bars;
+use vcm_core::screen::{Image, Screen};
 use vcm_core::{FrameRate, ReadOptions, Result, prep::PrepOptions};
 
 #[derive(Default)]
 struct App {
     job: Arc<Mutex<Option<Job>>>,
     stop: Arc<AtomicBool>,
+    /// Pictures for the viewer and for the timeline, apart from the job so they keep coming while it works.
+    screen: Arc<Mutex<Option<Screen>>>,
+    thumbs: Arc<Mutex<Option<Screen>>>,
     /// The last thing written, so "Show" can only open what this app made.
     last: Mutex<Option<PathBuf>>,
 }
@@ -39,60 +43,135 @@ fn opened(job: &mut Option<Job>) -> Result<&mut Job> {
     job.as_mut().ok_or("open an edit first".into())
 }
 
+/// Change the job, then hand the viewers their new copy.
+async fn change(app: AppHandle, f: impl FnOnce(&mut Option<Job>, &dyn Fn(i64, i64) -> bool) -> Result<()> + Send + 'static) -> Result<View> {
+    let state = app.state::<App>();
+    let views = [state.screen.clone(), state.thumbs.clone()];
+    work(app.clone(), move |job, tick| {
+        f(job, tick)?;
+        let j = opened(job)?;
+        for v in views {
+            *v.lock().map_err(|_| "the viewer crashed; open the edit again")? = Some(j.screen());
+        }
+        Ok(j.view())
+    })
+    .await
+}
+
 #[tauri::command]
-async fn open(app: AppHandle, path: PathBuf) -> Result<View> {
-    work(app, move |job, _| {
-        let new = Job::open(&path, ReadOptions::default())?;
-        Ok(job.insert(new).view())
+async fn open(app: AppHandle, paths: Vec<PathBuf>) -> Result<View> {
+    change(app, move |job, _| {
+        *job = Some(Job::open(&paths, ReadOptions::default())?);
+        Ok(())
     })
     .await
 }
 
 #[tauri::command]
 async fn set_sequence(app: AppHandle, seq: usize) -> Result<View> {
-    work(app, move |job, _| {
-        let j = opened(job)?;
-        j.set_sequence(seq)?;
-        Ok(j.view())
-    })
-    .await
+    change(app, move |job, _| opened(job)?.set_sequence(seq)).await
 }
 
 #[tauri::command]
 async fn set_media(app: AppHandle, path: Option<PathBuf>) -> Result<View> {
-    work(app, move |job, _| {
+    change(app, move |job, _| opened(job)?.set_media(path.as_deref())).await
+}
+
+/// No paths removes the movie. Several go to the sequences they are named after.
+#[tauri::command]
+async fn set_reference(app: AppHandle, paths: Vec<String>, top: u32, bottom: u32) -> Result<View> {
+    change(app, move |job, tick| {
         let j = opened(job)?;
-        j.set_media(path.as_deref())?;
-        Ok(j.view())
+        if paths.is_empty() {
+            return j.set_reference(None, tick);
+        }
+        let lost = j.set_references(&paths, Bars { top, bottom }, tick)?;
+        if lost.is_empty() { Ok(()) } else { Err(format!("no sequence is named like {}. Open the sequence and drop its movie alone", lost.join(", "))) }
     })
     .await
 }
 
+/// What is open now, for after a change that only partly worked.
 #[tauri::command]
-async fn set_reference(app: AppHandle, path: Option<String>, top: u32, bottom: u32) -> Result<View> {
-    work(app, move |job, tick| {
-        let j = opened(job)?;
-        j.set_reference(path.as_deref().map(|p| (p, Bars { top, bottom })), tick)?;
-        Ok(j.view())
-    })
-    .await
+async fn view(app: AppHandle) -> Result<View> {
+    change(app, |_, _| Ok(())).await
 }
 
 #[tauri::command]
 async fn set_rate(app: AppHandle, fps: f64) -> Result<View> {
-    work(app, move |job, _| {
-        let j = opened(job)?;
-        j.set_known(ReadOptions { rate: Some(FrameRate::from_f64(fps)), size: None })?;
-        Ok(j.view())
+    change(app, move |job, _| opened(job)?.set_known(ReadOptions { rate: Some(FrameRate::from_f64(fps)), size: None })).await
+}
+
+/// Width and height as two little-endian numbers, then the pixels, for each picture.
+fn pack(images: &[Image]) -> tauri::ipc::Response {
+    let mut out = Vec::new();
+    for i in images {
+        out.extend(i.width.to_le_bytes());
+        out.extend(i.height.to_le_bytes());
+        out.extend(&i.rgba);
+    }
+    tauri::ipc::Response::new(out)
+}
+
+async fn look(screen: Arc<Mutex<Option<Screen>>>, f: impl FnOnce(&mut Screen) -> Result<Vec<Image>> + Send + 'static) -> Result<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut s = screen.lock().map_err(|_| "the viewer crashed; open the edit again")?;
+        f(s.as_mut().ok_or("open an edit first")?).map(|v| pack(&v))
+    })
+    .await
+    .map_err(|_| "this picture could not be made".to_string())?
+}
+
+/// The edit and, if there is one, the reference movie at the same frame. `seq` guards against a late answer.
+#[tauri::command]
+async fn picture(state: State<'_, App>, seq: usize, frame: i64, width: u32, edit: bool, reference: bool) -> Result<tauri::ipc::Response> {
+    look(state.screen.clone(), move |s| {
+        if s.seq != seq {
+            return Err("the sequence changed".into());
+        }
+        let mut v = Vec::new();
+        if edit {
+            v.push(s.edit(frame, width.clamp(64, 1920))?);
+        }
+        if reference {
+            v.extend(s.reference(frame, width.clamp(64, 1920)));
+        }
+        Ok(v)
     })
     .await
 }
 
 #[tauri::command]
-async fn build_ae(app: AppHandle, out: Option<PathBuf>) -> Result<Written> {
+async fn thumb(state: State<'_, App>, seq: usize, track: usize, clip: usize) -> Result<tauri::ipc::Response> {
+    look(state.thumbs.clone(), move |s| if s.seq == seq { Ok(s.thumb(track, clip, 54).into_iter().collect()) } else { Err("the sequence changed".into()) }).await
+}
+
+/// Small panel or wide window with the viewer, kept on the screen it is on.
+#[tauri::command]
+fn widen(window: tauri::WebviewWindow, wide: bool) -> Result<()> {
+    let say = |e: tauri::Error| e.to_string();
+    let scale = window.scale_factor().map_err(say)?;
+    let (mut w, mut h) = if wide { (1180.0, 740.0) } else { (420.0, 640.0) };
+    if window.is_maximized().unwrap_or(false) {
+        window.unmaximize().map_err(say)?;
+    }
+    if let Some(m) = window.current_monitor().map_err(say)? {
+        let (mp, ms) = (m.position().to_logical::<f64>(scale), m.size().to_logical::<f64>(scale));
+        (w, h) = (f64::min(w, ms.width - 20.0), f64::min(h, ms.height - 90.0));
+        let p = window.outer_position().map_err(say)?.to_logical::<f64>(scale);
+        let (x, y) = (p.x.min(mp.x + ms.width - w - 10.0).max(mp.x), p.y.min(mp.y + ms.height - h - 80.0).max(mp.y));
+        if (x, y) != (p.x, p.y) {
+            window.set_position(tauri::LogicalPosition::new(x, y)).map_err(say)?;
+        }
+    }
+    window.set_size(tauri::LogicalSize::new(w, h)).map_err(say)
+}
+
+#[tauri::command]
+async fn build_ae(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>) -> Result<Written> {
     let w = work(app.clone(), move |job, _| {
         let j = opened(job)?;
-        j.write_ae(&out.unwrap_or_else(|| j.default_root()))
+        j.write_ae(&out.unwrap_or_else(|| j.default_root()), &seqs)
     })
     .await?;
     remember(&app, &w.file);
@@ -100,10 +179,10 @@ async fn build_ae(app: AppHandle, out: Option<PathBuf>) -> Result<Written> {
 }
 
 #[tauri::command]
-async fn build_prep(app: AppHandle, out: Option<PathBuf>, prefix: String, handles: i64) -> Result<Written> {
+async fn build_prep(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, prefix: String, handles: i64) -> Result<Written> {
     let w = work(app.clone(), move |job, tick| {
         let j = opened(job)?;
-        j.write_prep(&out.unwrap_or_else(|| j.default_root()), &PrepOptions { prefix, handles: handles.max(0) }, tick)
+        j.write_prep(&out.unwrap_or_else(|| j.default_root()), &seqs, &PrepOptions { prefix, handles: handles.max(0) }, tick)
     })
     .await?;
     remember(&app, &w.file);
@@ -127,26 +206,26 @@ fn show_last(app: AppHandle, state: State<App>) -> Result<()> {
     app.opener().reveal_item_in_dir(last).map_err(|e| e.to_string())
 }
 
-/// `edit`, `folder` or `movie`; `None` when the person cancels.
+/// `edit`, `folder` or `movie`; empty when the person cancels. Edits and movies can be several.
 #[tauri::command]
-async fn pick(app: AppHandle, what: String) -> Result<Option<String>> {
+async fn pick(app: AppHandle, what: String) -> Result<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let d = app.dialog().file();
         let picked = match what.as_str() {
-            "edit" => d.add_filter("Edits", &["edl", "xml", "fcpxml", "aaf", "otio"]).blocking_pick_file(),
-            "movie" => d.add_filter("Movies", &["mov", "mp4", "mxf", "m4v", "avi", "mkv"]).blocking_pick_file(),
-            _ => d.blocking_pick_folder(),
+            "edit" => d.add_filter("Edits", &["edl", "xml", "fcpxml", "aaf", "otio"]).blocking_pick_files(),
+            "movie" => d.add_filter("Movies", &["mov", "mp4", "mxf", "m4v", "avi", "mkv"]).blocking_pick_files(),
+            _ => d.blocking_pick_folder().map(|f| vec![f]),
         };
-        picked.map(|p| p.into_path().map(|p| p.display().to_string()).map_err(|e| e.to_string())).transpose()
+        picked.unwrap_or_default().into_iter().map(|p| p.into_path().map(|p| p.display().to_string()).map_err(|e| e.to_string())).collect()
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// An edit given on the command line, as "Open with" does.
+/// Edits given on the command line, as "Open with" does.
 #[tauri::command]
-fn first() -> Option<PathBuf> {
-    std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_file())
+fn first() -> Vec<PathBuf> {
+    std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect()
 }
 
 #[tauri::command]
@@ -159,7 +238,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![open, set_sequence, set_media, set_reference, set_rate, build_ae, build_prep, stop, show_last, pick, first, is_folder])
+        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_rate, build_ae, build_prep, stop, show_last, pick, first, is_folder])
         .run(tauri::generate_context!());
     if let Err(e) = run {
         eprintln!("the window could not start: {e}");

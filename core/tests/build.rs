@@ -14,7 +14,7 @@ fn media(name: &str, still: bool) -> Media {
 /// Found on disk and known to be solid, unless told otherwise.
 fn linked(name: &str, width: u32, height: u32, alpha: bool) -> Media {
     let mut m = media(name, false);
-    m.link = Some(Linked { path: format!("/f/{name}"), sequence: false, probe: Probe { width, height, rate: Some(FrameRate::FPS_24), frames: Some(1000), start_tc: Some(86400), audio: false, alpha } });
+    m.link = Some(Linked { path: format!("/f/{name}"), sequence: false, probe: Probe { width, height, rate: Some(FrameRate::FPS_24), frames: Some(1000), start_tc: Some(86400), audio: false, alpha, ..Default::default() } });
     m
 }
 fn clip(media: usize, a: i64, b: i64, src: i64) -> Clip {
@@ -130,7 +130,7 @@ fn linking_never_guesses_between_two_files_and_follows_timecode() {
     let mut e = edit(vec![seq("S", vec![vec![clip(0, 0, 10, 100), clip(1, 10, 20, 100), clip(2, 20, 30, 100), clip(3, 30, 34, 0), clip(4, 40, 50, 0)]])], vec![media("a.mov", false), media("b.mov", false), reel, media("sh.0005.exr", false), media("gone.mov", false)]);
     e.media[3].start_tc = None;
     // b.mov on disk is a trimmed copy that starts 60 frames later.
-    let probe = |p: &str| Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_24), frames: Some(500), start_tc: Some(if p.ends_with("b.mov") { 86460 } else { 86400 }), audio: false, alpha: false });
+    let probe = |p: &str| Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_24), frames: Some(500), start_tc: Some(if p.ends_with("b.mov") { 86460 } else { 86400 }), audio: false, alpha: false, ..Default::default() });
     // Pointing at one file is pointing at its folder.
     let r = link::link(&mut e, &dir, &probe).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -149,7 +149,7 @@ fn offline_timecode_only_media_gets_a_usable_placeholder() {
     assert_eq!(link::settle_offline(&mut e).len(), 1);
     let c = &e.sequences[0].tracks[0].clips;
     assert_eq!((frame(&e, &c[0], 0), frame(&e, &c[1], 48)), (0, 240));
-    let js = ae::script(&e, 0, None).unwrap();
+    let js = ae::script(&e, &[0], "x", &[]).unwrap();
     assert!(js.is_ascii() && js.contains("\\u00e9 \\\"q\\\""));
 }
 
@@ -263,7 +263,7 @@ fn source_timecode_of_a_double_rate_file_is_counted_not_timed() {
     with_files("double", &["hs.mov".into()], |dir| {
         let r = FrameRate::FPS_29_97;
         let mut e = read::read_bytes(b"TITLE: x\n001 AX V C 01:00:10:00 01:00:12:00 01:00:00:00 01:00:02:00\n* FROM CLIP NAME: hs.mov\n", Some("edl"), "x", None, &ReadOptions { rate: Some(r), size: None }).unwrap();
-        let probe = |_: &str| Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_59_94), frames: Some(5000), start_tc: Some(3600 * 60), audio: false, alpha: false });
+        let probe = |_: &str| Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_59_94), frames: Some(5000), start_tc: Some(3600 * 60), audio: false, alpha: false, ..Default::default() });
         link::link(&mut e, dir, &probe).unwrap();
         assert_eq!(FrameRate::FPS_59_94.frame_at(e.sequences[0].tracks[0].clips[0].src_in.unwrap()), 600);
     });
@@ -285,7 +285,7 @@ fn the_window_and_the_command_line_get_the_same_facts() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("cut 1.edl");
     std::fs::write(&file, "TITLE: x\n001 AAA V C 01:00:00:00 01:00:02:00 01:00:00:00 01:00:02:00\n002 BBB V C 01:00:00:00 01:00:02:00 01:00:02:00 01:00:03:00\nM2 BBB 048.0 01:00:00:00\n").unwrap();
-    let mut j = job::Job::open(&file, ReadOptions::default()).unwrap();
+    let mut j = job::Job::open(&[file.clone()], ReadOptions::default()).unwrap();
     assert!(j.view().rate_guessed);
     j.set_known(ReadOptions { rate: Some(FrameRate::FPS_24), size: None }).unwrap();
     let v = j.view();
@@ -294,10 +294,35 @@ fn the_window_and_the_command_line_get_the_same_facts() {
     assert!(j.set_sequence(4).is_err());
     let stop = |_: i64, _: i64| false;
     // Offline: a package without movies, and nothing is ever overwritten.
-    let a = j.write_prep(&dir.join("o"), &Default::default(), &stop).unwrap();
-    let b = j.write_prep(&dir.join("o"), &Default::default(), &stop).unwrap();
+    let a = j.write_prep(&dir.join("o"), &[0], &Default::default(), &stop).unwrap();
+    let b = j.write_prep(&dir.join("o"), &[0], &Default::default(), &stop).unwrap();
     assert!(a.dir.ends_with("v001") && b.dir.ends_with("v002") && a.dir.join("cut_1_v001_V1.edl").exists());
-    assert!(j.write_ae(&dir.join("o")).unwrap().file.exists());
+    assert!(j.write_ae(&dir.join("o"), &[0]).unwrap().file.exists());
     assert_eq!(std::fs::read(dir.join("o/_received/cut 1.edl")).unwrap(), std::fs::read(&file).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn several_lists_and_sequences_go_out_together() {
+    let dir = std::env::temp_dir().join(format!("vcm-many-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = |n: &str, len: &str| {
+        let p = dir.join(format!("{n}.edl"));
+        std::fs::write(&p, format!("TITLE: {n}\n001 AAA V C 01:00:00:00 01:00:0{len}:00 01:00:00:00 01:00:0{len}:00\n")).unwrap();
+        p
+    };
+    let known = ReadOptions { rate: Some(FrameRate::FPS_24), size: None };
+    let mut j = job::Job::open(&[list("Reel_1", "2"), list("Reel_2", "3")], known).unwrap();
+    assert_eq!(j.main_sequences(), [0, 1]);
+    assert_eq!(j.edit.sequences.iter().map(|s| s.clips().map(|(_, c)| c.media).collect::<Vec<_>>()).collect::<Vec<_>>(), [[0], [1]]);
+    j.set_sequence(1).unwrap();
+    assert_eq!((j.view().frames, j.view().file.as_str(), j.view().sequences[1].file.as_str()), (72, "2 edits", "Reel_2.edl"));
+    let go = |_: i64, _: i64| true;
+    let p = j.write_prep(&dir.join("o"), &[0, 1], &Default::default(), &go).unwrap();
+    assert!(p.dir.join("Reel_1/Reel_1_v001_V1.edl").exists() && p.dir.join("Reel_2/Reel_2_v001_shots.csv").exists());
+    let a = std::fs::read_to_string(j.write_ae(&dir.join("o"), &[0, 1]).unwrap().file).unwrap();
+    assert!(a.contains("\"name\":\"Reel_1\"") && a.contains("\"name\":\"Reel_2\""));
+    assert!(j.write_ae(&dir.join("o"), &[]).is_err() && j.write_ae(&dir.join("o"), &[7]).is_err());
+    assert!(dir.join("o/_received/Reel_1.edl").exists() && dir.join("o/_received/Reel_2.edl").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -5,9 +5,11 @@ const T = window.__TAURI__;
 // `window.VCM` lets a demo page answer in place of the engine.
 const call = window.VCM?.call || ((name, args) => T.core.invoke(name, args));
 const app = $("app"), canvas = $("line"), g = canvas.getContext("2d");
+const big = $("big"), b2 = big.getContext("2d"), LEFT = 34, RULER = 20, REF = 16;
 const KINDS = { risky: "Risky", missing: "Missing", reference: "Reference", change: "Will change" };
 const base = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
 let v = null, filter = "", on = -1, busy = false, out = null, from = 0, span = 1, hover = null;
+let ticks = new Set(), now = 0, wide = false, mode = "edit", wipe = .5, playing = 0, epoch = 0;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const colour = k => getComputedStyle(document.documentElement).getPropertyValue("--" + k).trim();
@@ -36,9 +38,19 @@ async function run(text, name, args, stoppable) {
 }
 async function update(text, name, args, stoppable) {
   const r = await run(text, name, args, stoppable);
-  if (r) { status(""); const other = !v || v.path !== r.path || v.seq !== r.seq; v = r; show(other); }
+  if (r) { status(""); take(r); }
+  // A set of movies can fail on the last one; show what did arrive.
+  else if (name === "set_reference" && v) { const w = await call("view").catch(() => null); if (w) take(w); }
 }
-const lock = () => { for (const id of ["open", "open0", "seq", "media", "media-x", "ref", "ref-x", "ae", "prep", "setfps", "out"]) $(id).disabled = busy; };
+function take(r) {
+  const file = !v || v.path !== r.path, other = file || v.seq !== r.seq;
+  v = r; epoch++;
+  if (file) ticks = new Set(v.sequences.map((s, i) => i).filter(i => !v.sequences[i].nested && !v.sequences[i].empty));
+  if (!ticks.size) ticks.add(v.seq);
+  if (other) stop();
+  show(other);
+}
+const lock = () => { for (const id of ["open", "open0", "all", "media", "media-x", "ref", "ref-x", "ae", "prep", "setfps", "out"]) $(id).disabled = busy; document.querySelectorAll("#seqlist button,#seqlist input").forEach(b => b.disabled = busy || b.dataset.empty === "1"); if (!busy) counts(); };
 function progress(done, total) {
   if (!busy) return;
   $("status").lastElementChild.style.width = total > 0 ? Math.min(100, done / total * 100) + "%" : "0";
@@ -47,18 +59,52 @@ function progress(done, total) {
 // ---- drawing the state ----
 function show(fresh) {
   app.classList.remove("empty");
-  if (fresh) { from = 0; span = v.frames; filter = ""; on = -1; }
+  if (fresh) { from = 0; span = v.frames; filter = ""; on = -1; now = 0; hover = null; }
   $("file").textContent = v.file; $("file").title = v.path;
-  $("seq").replaceChildren(...v.sequences.map((s, i) => { const o = el("option", "", s.name + (s.nested ? " (nested)" : "")); o.value = i; o.disabled = s.empty; return o; }));
-  $("seq").value = v.seq;
-  $("facts").textContent = `${v.size}  ${v.fps}  ${v.length}`;
+  sequences();
+  $("facts").textContent = `${v.size}   ${v.fps}   ${v.length}`;
   $("facts").title = `${v.format}, starts at ${v.start}, ${v.frames} frames`;
   $("guess").hidden = !v.rate_guessed;
   source("media", v.media && base(v.media.path), v.media?.path, "Offline. Choose a folder", v.media && `${v.media.linked} of ${v.media.total} linked`, v.media?.linked === v.media?.total);
   const r = v.reference;
   source("ref", r && base(r.path), r?.path, "Choose the editor's movie", r && (r.compared ? `${r.ok} of ${r.total} cuts match` : `runs at ${r.fps}`), r?.compared && r.ok === r.total);
   $("out").textContent = "\u200e" + (out || v.out); $("out").title = out || v.out;
-  list(); draw(); readout();
+  if (!r && mode !== "edit") mode = "edit";
+  thumbs.clear(); wanted.length = 0;
+  list(); draw(); readout(); modes(); look();
+}
+function sequences() {
+  const many = v.sequences.filter(s => !s.empty).length > 1;
+  $("seqs").hidden = !many;
+  if (!many) return;
+  const files = new Set(v.sequences.map(s => s.file)).size > 1;
+  const top = $("seqlist").scrollTop;
+  $("seqlist").replaceChildren(...v.sequences.map((s, i) => {
+    const li = el("li", i === v.seq ? "on" : ""), box = el("input"), b = el("button");
+    box.type = "checkbox"; box.checked = ticks.has(i); box.setAttribute("aria-label", "Include " + s.name);
+    box.onchange = () => { box.checked ? ticks.add(i) : ticks.delete(i); counts(); };
+    const twin = files && v.sequences.some((o, n) => n !== i && o.name === s.name);
+    b.append(el("b", "", s.name + (twin ? ", " + s.file : "") + (s.nested ? " (nested)" : "")));
+    if (s.missing) b.append(el("span", "missing", s.missing + " missing"));
+    if (s.risky) b.append(el("span", "risky", s.risky + " risky"));
+    if (s.reference) b.append(el("span", "reference", s.off ? s.off + " off" : "matches"));
+    b.append(el("span", "", s.empty ? "empty" : s.length));
+    b.title = files ? s.file : s.name;
+    b.onclick = () => i !== v.seq && update("Reading the sequence", "set_sequence", { seq: i });
+    if (s.empty) box.dataset.empty = b.dataset.empty = "1", box.disabled = b.disabled = true;
+    li.append(box, b); return li;
+  }));
+  $("seqlist").scrollTop = top; $("seqlist").querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  counts();
+}
+function counts() {
+  if (!v) return;
+  const main = v.sequences.map((s, i) => i).filter(i => !v.sequences[i].empty && !v.sequences[i].nested), n = ticks.size;
+  $("all").checked = main.length > 0 && main.every(i => ticks.has(i)); $("all").indeterminate = n > 0 && !$("all").checked;
+  $("ticked").textContent = `${n} of ${v.sequences.filter(s => !s.empty).length} sequences go out`;
+  const many = v.sequences.filter(s => !s.empty).length > 1;
+  $("ae").textContent = many ? `Build ${n} for After Effects` : "Build for After Effects"; $("prep").textContent = many ? `Prep ${n}` : "Prep package";
+  $("ae").disabled = $("prep").disabled = busy || !n;
 }
 function source(id, name, path, hint, fact, good) {
   const b = $(id), [, text, state] = b.children;
@@ -91,13 +137,15 @@ function pick(n) {
   if (i?.tc && (i.frame < from || i.frame > from + span)) from = Math.max(0, Math.min(v.frames - span, i.frame - span / 2));
   const top = $("list").scrollTop; list(); $("list").scrollTop = top;
   $("list").querySelector(".on")?.scrollIntoView({ block: "nearest" });
-  hover = i?.tc ? clipAt(i.track - 1, i.frame) : null; draw(); readout();
+  hover = i?.tc ? clipAt(i.track - 1, i.frame) : null;
+  if (i?.tc) go(i.frame); else { draw(); readout(); }
 }
 
 // ---- the small timeline ----
 let W = 0, H = 0, row = 0;
 function draw() {
   if (!v) return;
+  if (wide) return drawBig();
   const ratio = devicePixelRatio || 1, count = v.tracks.length;
   W = canvas.clientWidth; row = count > 6 ? 8 : count > 3 ? 11 : 15; H = Math.max(30, Math.min(count, 10) * (row + 2)) + 7;
   canvas.style.height = H + "px"; canvas.width = Math.round(W * ratio); canvas.height = Math.round(H * ratio);
@@ -133,6 +181,9 @@ function under(e) {
   return clipAt(t, f) || clipAt(-1, f);
 }
 function readout() {
+  if (!v) return;
+  $("tc").textContent = tcAt(now);
+  const top = clipAt(-1, now); $("under").textContent = top ? `${top.name}, ${top.to - top.cut} frames${top.source === top.name ? "" : ", " + top.source}` : "Nothing here";
   const c = hover, box = $("readout");
   if (!c) return box.replaceChildren(el("span", "", `${v.tracks.reduce((n, t) => n + t.length, 0)} clips on ${v.tracks.length} track${v.tracks.length === 1 ? "" : "s"}`), el("span", "", span < v.frames ? "Double-click to see it all" : ""));
   box.replaceChildren(el("b", "", c.name), el("span", "", c.tc), el("span", "", `${c.to - c.cut} f`));
@@ -140,62 +191,225 @@ function readout() {
 }
 canvas.onpointermove = e => { if (!v || on >= 0) return; const c = under(e); if (c !== hover) { hover = c; draw(); readout(); } };
 canvas.onpointerleave = () => { if (v && on < 0) { hover = null; draw(); readout(); } };
-canvas.onclick = e => {
-  const c = under(e); if (!c) return pick(-1);
+canvas.onclick = e => { const c = under(e); c ? select(c) : pick(-1); };
+function select(c) {
   const t = v.tracks.findIndex(k => k.includes(c)) + 1;
   const n = v.items.findIndex(i => i.tc && i.frame === c.cut && (i.track === t || i.track === 0));
-  if (n >= 0) { if (filter && v.items[n].kind !== filter) filter = ""; pick(n); } else { pick(-1); hover = c; draw(); readout(); }
-};
-canvas.ondblclick = () => { from = 0; span = v.frames; draw(); readout(); };
-canvas.addEventListener("wheel", e => {
+  if (n >= 0) { if (filter && v.items[n].kind !== filter) filter = ""; pick(n); } else { pick(-1); }
+  hover = c; go(c.cut);
+}
+canvas.ondblclick = big.ondblclick = () => { from = 0; span = v.frames; draw(); readout(); };
+const wheel = e => {
   if (!v) return; e.preventDefault();
   if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) from += (e.deltaX || e.deltaY) / W * span;
-  else { const at = (e.clientX - canvas.getBoundingClientRect().left) / W, f = from + at * span; span = Math.max(Math.min(24, v.frames), Math.min(v.frames, span * Math.exp(e.deltaY * .002))); from = f - at * span; }
+  else { const left = wide ? LEFT : 0, at = Math.max(0, (e.clientX - (wide ? big : canvas).getBoundingClientRect().left - left) / (W - left)), f = from + at * span; span = Math.max(Math.min(24, v.frames), Math.min(v.frames, span * Math.exp(e.deltaY * .002))); from = f - at * span; }
   from = Math.max(0, Math.min(v.frames - span, from)); draw(); readout();
-}, { passive: false });
+};
+canvas.addEventListener("wheel", wheel, { passive: false }); $("big").addEventListener("wheel", wheel, { passive: false });
 canvas.onkeydown = e => {
   const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; e.preventDefault();
   const ids = v.items.map((i, n) => [i, n]).filter(([i]) => i.tc && (!filter || i.kind === filter)).sort(([a], [b]) => a.frame - b.frame).map(([, n]) => n);
   if (ids.length) pick(ids[(ids.indexOf(on) + step + ids.length) % ids.length]);
 };
-const size = new ResizeObserver(draw); size.observe(canvas);
+
+// ---- the big timeline ----
+let thumbs = new Map(), wanted = [], fetching = 0;
+const tcAt = f => {  // timecode of sequence frame f, as the engine counts it
+  const n = v.nominal; let t = v.start_frame + f;
+  if (v.drop) { const d = Math.round(n / 15), ten = n * 600 - d * 9, min = n * 60 - d, q = Math.floor(t / ten), r = t % ten; t += d * 9 * q + (r > d ? d * Math.floor((r - d) / min) : 0); }
+  const p = x => String(x).padStart(2, "0");
+  return `${p(Math.floor(t / n / 3600) % 24)}:${p(Math.floor(t / n / 60) % 60)}:${p(Math.floor(t / n) % 60)}${v.drop ? ";" : ":"}${p(t % n)}`;
+};
+const lane = () => v.tracks.length > 6 ? 26 : v.tracks.length > 3 ? 36 : 50;
+const laneTop = t => RULER + (v.tracks.length - 1 - t) * (lane() + 3);
+const bx = f => LEFT + (f - from) / span * (W - LEFT);
+const bf = x => from + (x - LEFT) / (W - LEFT) * span;
+function drawBig() {
+  const ratio = devicePixelRatio || 1, h = lane(), n = v.tracks.length;
+  W = big.clientWidth; H = RULER + n * (h + 3) + (v.reference ? REF + 3 : 0) + 6;
+  if (!W) return;
+  big.style.height = H + "px";
+  if (big.width !== Math.round(W * ratio) || big.height !== Math.round(H * ratio)) { big.width = Math.round(W * ratio); big.height = Math.round(H * ratio); }
+  b2.setTransform(ratio, 0, 0, ratio, 0, 0); b2.clearRect(0, 0, W, H);
+  b2.font = '11px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif'; b2.textBaseline = "middle";
+  const mute = colour("mute"), ink = colour("ink"), fill = { ok: colour("clip"), change: colour("change"), risky: colour("risky"), missing: colour("missing") };
+  // Ruler: the smallest step whose labels have room.
+  const steps = [1, 2, 5, 10, v.nominal, 2 * v.nominal, 5 * v.nominal, 10 * v.nominal, 30 * v.nominal, 60 * v.nominal, 300 * v.nominal, 600 * v.nominal, 3600 * v.nominal];
+  const step = steps.find(s => s / span * (W - LEFT) > 84) || steps.at(-1), shift = v.start_frame % step;
+  b2.fillStyle = mute;
+  for (let f = Math.ceil((from + shift) / step) * step - shift; f <= from + span; f += step) { if (f < 0) continue; b2.fillRect(bx(f), RULER - 5, 1, 5); b2.fillText(tcAt(f), bx(f) + 4, RULER / 2 - 1); }
+  wanted.length = 0;
+  v.tracks.forEach((clips, t) => {
+    const y = laneTop(t);
+    b2.fillStyle = "#202023"; b2.fillRect(LEFT, y, W - LEFT, h);
+    b2.fillStyle = mute; b2.fillText("V" + (t + 1), 10, y + h / 2);
+    clips.forEach((c, i) => {
+      const a = Math.max(LEFT - 1, bx(c.cut)), b = Math.min(W + 1, bx(c.to)); if (b <= LEFT || a >= W) return;
+      const w = Math.max(1, b - a - (b - a > 3 ? 1 : 0));
+      b2.save(); b2.beginPath(); b2.rect(Math.max(LEFT, a), y, w, h); b2.clip();
+      b2.globalAlpha = c.enabled ? 1 : .3;
+      b2.fillStyle = "#48484f"; b2.fillRect(a, y, w, h);
+      const key = t + "/" + i, pic = thumbs.get(key), name = h > 30 ? 15 : h;
+      if (w > 22 && h > 30 && !c.offline) { if (pic) b2.drawImage(pic, bx(c.cut) > LEFT ? a : a, y + name, pic.width * (h - name) / pic.height, h - name); else if (pic === undefined) wanted.push([t, i, key]); }
+      // The state sits on a solid strip, so it reads over any picture.
+      b2.fillStyle = fill[c.state]; b2.fillRect(a, y, w, h > 30 ? name : 3);
+      if (w > 26) { b2.fillStyle = h > 30 && c.state !== "ok" ? "#17141d" : ink; b2.fillText(c.name, Math.max(a, LEFT) + 4, h > 30 ? y + name / 2 + .5 : y + h / 2 + 1); }
+      if (c === hover) { b2.strokeStyle = ink; b2.lineWidth = 2; b2.strokeRect(a + 1, y + 1, w - 2, h - 2); }
+      b2.restore();
+    });
+  });
+  if (v.reference) {
+    const y = laneTop(0) + h + 3;
+    b2.fillStyle = "#202023"; b2.fillRect(LEFT, y, W - LEFT, REF); b2.fillStyle = mute; b2.fillText("REF", 6, y + REF / 2);
+    for (const [f, k] of v.marks) { if (f < from || f > from + span) continue; b2.fillStyle = k === "extra" ? "#66666e" : colour(k === "off" ? "y" : "reference"); k === "off" ? b2.fillRect(bx(f) - 1.5, y, 3, REF) : b2.fillRect(bx(f) - .5, y + (k === "extra" ? 5 : 0), 1, k === "extra" ? REF - 5 : REF); }
+  }
+  const x = bx(now);
+  if (x >= LEFT - 1 && x <= W) { b2.fillStyle = colour("y"); b2.fillRect(x - .5, RULER - 8, 1.5, H); b2.beginPath(); b2.moveTo(x - 5, RULER - 12); b2.lineTo(x + 5, RULER - 12); b2.lineTo(x, RULER - 5); b2.fill(); }
+  // Nearest to the playhead first.
+  wanted.sort((p, q) => Math.abs(v.tracks[p[0]][p[1]].cut - now) - Math.abs(v.tracks[q[0]][q[1]].cut - now));
+  if (!playing) fetchThumbs();
+}
+async function fetchThumbs() {
+  if (fetching) return; fetching = 1;
+  while (wanted.length && wide && !playing) {
+    const [track, clip, key] = wanted.shift(), at = epoch;
+    let pic = null;
+    try { pic = pictures(await call("thumb", { seq: v.seq, track, clip }))[0] || null; } catch { /* the clip stays plain */ }
+    if (at !== epoch) continue;
+    thumbs.set(key, pic); later();
+  }
+  fetching = 0;
+}
+let due = 0; const later = () => { due ||= requestAnimationFrame(() => { due = 0; draw(); }); };
+
+// ---- the viewer ----
+function pictures(buffer) {
+  const d = new DataView(buffer), list = [];
+  for (let p = 0; p + 8 <= buffer.byteLength;) {
+    const w = d.getUint32(p, true), h = d.getUint32(p + 4, true), c = el("canvas"); c.width = w; c.height = h;
+    c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer, p + 8, w * h * 4), w, h), 0, 0);
+    list.push(c); p += 8 + w * h * 4;
+  }
+  return list;
+}
+const picture = $("picture"), p2 = picture.getContext("2d");
+let looking = false, again = false, last = { edit: null, ref: null };
+// One request at a time; if the playhead moved meanwhile, only the newest place is asked for.
+async function look() {
+  if (!v || !wide) return;
+  if (looking) { again = true; return; }
+  looking = true;
+  do {
+    again = false;
+    const at = epoch, edit = mode !== "ref", reference = mode !== "edit";
+    try {
+      const list = pictures(await call("picture", { seq: v.seq, frame: now, width: Math.round($("screen").clientWidth * Math.min(devicePixelRatio || 1, 1.5)), edit, reference }));
+      if (at === epoch) { last = { edit: edit ? list.shift() : null, ref: reference ? list.shift() || null : null }; $("nopic").textContent = ""; paint(); }
+    } catch (e) { if (at === epoch) $("nopic").textContent = String(e); }
+  } while (again && wide);
+  looking = false;
+}
+function paint() {
+  const a = last.edit || last.ref, box = $("screen"); if (!a) return;
+  const k = Math.min(box.clientWidth / v.width, box.clientHeight / v.height), w = Math.round(v.width * k), h = Math.round(v.height * k), r = devicePixelRatio || 1;
+  picture.style.width = w + "px"; picture.style.height = h + "px";
+  if (picture.width !== Math.round(w * r) || picture.height !== Math.round(h * r)) { picture.width = Math.round(w * r); picture.height = Math.round(h * r); }
+  const W = picture.width, H = picture.height; p2.globalCompositeOperation = "source-over"; p2.drawImage(a, 0, 0, W, H);
+  if (mode === "diff" && last.ref) { p2.globalCompositeOperation = "difference"; p2.drawImage(last.ref, 0, 0, W, H); p2.globalCompositeOperation = "source-over"; }
+  if (mode === "split" && last.ref) {
+    const x = Math.round(W * wipe); p2.save(); p2.beginPath(); p2.rect(x, 0, W - x, H); p2.clip(); p2.drawImage(last.ref, 0, 0, W, H); p2.restore();
+    p2.fillStyle = colour("y"); p2.fillRect(x - r / 2, 0, r, H);
+  }
+  const c = clipAt(-1, now), left = c?.offline ? "Offline: " + c.source : mode === "split" ? "Edit" : "", right = mode === "split" ? "Reference" : "";
+  $("names").replaceChildren(el("span", "", left), el("span", "", right));
+}
+function modes() {
+  document.querySelectorAll("#modes button").forEach(b => { b.setAttribute("aria-pressed", b.dataset.m === mode); b.disabled = b.dataset.m !== "edit" && !v?.reference; b.title = b.disabled ? "Add the reference movie first" : ""; });
+  $("screen").className = mode === "split" ? "split" : "";
+}
+document.querySelectorAll("#modes button").forEach(b => b.onclick = () => { mode = b.dataset.m; modes(); look(); });
+picture.onpointerdown = picture.onpointermove = e => {
+  if (mode !== "split" || !(e.buttons & 1)) return;
+  const b = picture.getBoundingClientRect(); wipe = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)); paint();
+};
+function go(f) {
+  now = Math.max(0, Math.min(v.frames - 1, Math.round(f)));
+  if (wide && (now < from || now > from + span)) from = Math.max(0, Math.min(v.frames - span, now - span * .2));
+  draw(); readout(); look();
+}
+function stop() { playing = 0; app.classList.remove("playing"); $("play").setAttribute("aria-label", "Play"); }
+// Plays in real time and skips frames rather than fall behind.
+async function play() {
+  if (playing) { stop(); return draw(); }
+  if (now >= v.frames - 1) now = 0;
+  const me = playing = performance.now(), start = now; app.classList.add("playing"); $("play").setAttribute("aria-label", "Stop");
+  while (playing === me) {
+    const f = start + Math.floor((performance.now() - me) / 1000 * v.rate);
+    if (f >= v.frames) { go(v.frames - 1); stop(); draw(); break; }
+    if (f !== now) go(f);
+    do await new Promise(requestAnimationFrame); while (looking && playing === me);
+  }
+}
+const cuts = () => [...new Set([0, ...v.tracks.flat().map(c => c.cut)])].sort((a, b) => a - b);
+const jump = d => { const c = cuts(), f = d > 0 ? c.find(f => f > now) : c.findLast(f => f < now); if (f != null) { stop(); on = -1; hover = clipAt(-1, f); go(f); } };
+$("play").onclick = play; $("prev").onclick = () => jump(-1); $("next").onclick = () => jump(1);
+function place(e, move) {
+  const b = big.getBoundingClientRect(), y = e.clientY - b.top, f = bf(Math.max(LEFT, e.clientX - b.left));
+  const t = v.tracks.findIndex((_, t) => y >= laneTop(t) && y < laneTop(t) + lane());
+  if (!move && t >= 0) { const c = clipAt(t, Math.floor(f)); if (c) return select(c); }
+  if (on >= 0) { on = -1; list(); }
+  hover = clipAt(-1, Math.floor(f)); go(Math.floor(f));
+}
+big.onpointerdown = e => { if (!v) return; stop(); big.setPointerCapture(e.pointerId); place(e, e.clientY - big.getBoundingClientRect().top < RULER); };
+let down = 0; big.addEventListener("pointerdown", e => down = e.clientX);
+big.onpointermove = e => { if (e.buttons & 1 && Math.abs(e.clientX - down) > 3) { down = -1e6; place(e, true); } };
+const size = new ResizeObserver(() => {
+  const w = app.clientWidth >= 800;
+  if (w !== wide) { wide = w; app.classList.toggle("wide", wide); $("wide").setAttribute("aria-pressed", wide); if (!wide) stop(); else if (v && on < 0) hover = clipAt(-1, now); look(); }
+  draw(); readout(); paint();
+}); size.observe(app); size.observe($("screen"));
+$("wide").onclick = () => call("widen", { wide: !wide }).catch(e => status("Could not resize the window: " + e, "bad", "Close", () => status("")));
+document.addEventListener("keydown", e => {
+  if (!v || !wide || /^(INPUT|SELECT|BUTTON|LI)$/.test(e.target.tagName) && !(e.target.tagName === "BUTTON" && e.key.startsWith("Arrow"))) return;
+  const act = { " ": play, ArrowLeft: () => { stop(); go(now - (e.shiftKey ? 10 : 1)); }, ArrowRight: () => { stop(); go(now + (e.shiftKey ? 10 : 1)); }, ArrowUp: () => jump(-1), ArrowDown: () => jump(1), Home: () => go(0), End: () => go(v.frames - 1) }[e.key];
+  if (act) { e.preventDefault(); act(); }
+});
 
 // ---- buttons ----
-const openEdit = async p => { p ??= await call("pick", { what: "edit" }); if (p) { out = null; await update("Reading the edit", "open", { path: p }); } };
-const setMedia = async p => { p ??= await call("pick", { what: "folder" }); if (p) await update("Looking for the footage", "set_media", { path: p }); };
-const setRef = async p => { p ??= await call("pick", { what: "movie" }); if (p) await update("Comparing the movie with the edit", "set_reference", { path: p, top: +$("top").value || 0, bottom: +$("bottom").value || 0 }, true); };
+const some = async (p, what) => p ? [p].flat() : await call("pick", { what });
+const openEdit = async p => { p = await some(p, "edit"); if (p.length) { out = null; await update("Reading the edit", "open", { paths: p }); } };
+const setMedia = async p => { p = await some(p, "folder"); if (p.length) await update("Looking for the footage", "set_media", { path: p[0] }); };
+const setRef = async p => { p = await some(p, "movie"); if (p.length) await update("Comparing with the edit", "set_reference", { paths: p, top: +$("top").value || 0, bottom: +$("bottom").value || 0 }, true); };
 $("open").onclick = $("open0").onclick = () => openEdit();
-$("seq").onchange = e => update("Reading the sequence", "set_sequence", { seq: +e.target.value });
+$("all").onchange = e => { ticks = new Set(e.target.checked ? v.sequences.map((s, i) => i).filter(i => !v.sequences[i].empty && !v.sequences[i].nested) : []); sequences(); };
 $("media").onclick = () => setMedia();
 $("ref").onclick = () => setRef();
 $("media-x").onclick = () => update("Going offline", "set_media", { path: null });
-$("ref-x").onclick = () => update("Removing the movie", "set_reference", { path: null, top: 0, bottom: 0 });
+$("ref-x").onclick = () => update("Removing the movie", "set_reference", { paths: [], top: 0, bottom: 0 });
 $("setfps").onclick = () => update("Reading the edit again", "set_rate", { fps: +$("fps").value });
 $("top").onchange = $("bottom").onchange = () => v?.reference && setRef(v.reference.path);
-$("out").onclick = async () => { const p = await call("pick", { what: "folder" }); if (p) { out = p; $("out").textContent = "\u200e" + p; $("out").title = p; } };
+$("out").onclick = async () => { const [p] = await call("pick", { what: "folder" }); if (p) { out = p; $("out").textContent = "\u200e" + p; $("out").title = p; } };
 $("more").onclick = e => { const o = $("options"); o.hidden = !o.hidden; e.currentTarget.setAttribute("aria-expanded", !o.hidden); };
+const chosen = () => [...ticks].sort((a, b) => a - b);
 const wrote = (r, text) => r && status(text.replace("#", r.version), "done", "Show", () => call("show_last").catch(e => status("Could not open the folder: " + e, "bad", "Close", () => status(""))));
-$("ae").onclick = async () => wrote(await run("Writing the script", "build_ae", { out }), "Script # is ready. In After Effects: File > Scripts > Run Script File.");
-$("prep").onclick = async () => wrote(await run("Making the package and reference movies", "build_prep", { out, prefix: $("prefix").value || "SH", handles: +$("handles").value || 0 }, true), "Package # is ready.");
+$("ae").onclick = async () => wrote(await run("Writing the script", "build_ae", { seqs: chosen(), out }), "Script # is ready. In After Effects: File > Scripts > Run Script File.");
+$("prep").onclick = async () => wrote(await run("Making the package and reference movies", "build_prep", { seqs: chosen(), out, prefix: $("prefix").value || "SH", handles: +$("handles").value || 0 }, true), "Package # is ready.");
 
 // ---- drops: an edit opens, a movie is the reference, a folder is the footage ----
 async function drop(paths) {
-  for (const p of paths) {
-    if (/\.(edl|xml|fcpxml|aaf|otio)$/i.test(p)) await openEdit(p);
-  }
+  const edits = paths.filter(p => /\.(edl|xml|fcpxml|aaf|otio)$/i.test(p)), movies = paths.filter(p => /\.(mov|mp4|mxf|m4v|avi|mkv)$/i.test(p));
+  if (edits.length) await openEdit(edits);
   if (!v) return;
-  for (const p of paths) {
-    if (/\.(mov|mp4|mxf|m4v|avi|mkv)$/i.test(p)) await setRef(p);
-    else if (await call("is_folder", { path: p })) await setMedia(p);
-  }
+  for (const p of paths) if (!edits.includes(p) && !movies.includes(p) && await call("is_folder", { path: p })) await setMedia(p);
+  if (movies.length) await setRef(movies);
 }
 if (T) {
-  call("first").then(p => p && openEdit(p));
+  call("first").then(p => p.length && openEdit(p));
   T.event.listen("progress", e => progress(...e.payload));
   T.webview.getCurrentWebview().onDragDropEvent(e => {
     app.classList.toggle("over", e.payload.type === "enter" || e.payload.type === "over");
     if (e.payload.type === "drop") drop(e.payload.paths);
   });
 }
-window.VCM?.ready?.({ openEdit, setMedia, setRef, progress });
+window.VCM?.ready?.({ openEdit, setMedia, setRef, progress, empty: () => !v });
 }

@@ -47,6 +47,11 @@ pub fn is_image(path: &str) -> bool {
     path.rsplit('.').next().is_some_and(|e| IMAGES.contains(&e.to_lowercase().as_str()))
 }
 
+/// Option for ffmpeg's `scale` filter, after its other options.
+pub fn matrix(p: &Probe) -> &'static str {
+    if p.assume_709 { ":in_color_matrix=bt709" } else { "" }
+}
+
 pub fn probe(path: &str) -> Result<Probe> {
     let out = tool("ffprobe")
         .args(["-v", "error", "-show_streams", "-show_format", "-of", "json"])
@@ -63,6 +68,8 @@ pub fn probe(path: &str) -> Result<Probe> {
     p.width = s["width"].as_u64().unwrap_or(0) as u32;
     p.height = s["height"].as_u64().unwrap_or(0) as u32;
     let pix = s["pix_fmt"].as_str().unwrap_or("");
+    // HD that does not say its colour matrix is Rec. 709; ffmpeg would take it for SD.
+    p.assume_709 = pix.starts_with("yuv") && p.height >= 720 && matches!(s["color_space"].as_str(), None | Some("unknown" | "unspecified"));
     p.alpha = ["yuva", "rgba", "bgra", "argb", "abgr", "gbrap", "ya8", "ya16", "yaf", "pal8"].iter().any(|a| pix.starts_with(a));
     let ratio = |t: &str| t.split_once('/').and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?))).filter(|r| r.0 > 0 && r.1 > 0);
     p.rate = s["r_frame_rate"].as_str().and_then(ratio).map(|(n, d)| FrameRate::new(n, d));

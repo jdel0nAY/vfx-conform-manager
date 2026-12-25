@@ -7,18 +7,22 @@ use serde_json::{Value, json};
 const BUILDER: &str = include_str!("../../adapters/aftereffects/build_conform.jsx");
 
 pub struct Reference {
+    /// Sequence it belongs to.
+    pub seq: usize,
     pub path: String,
     /// Movie frame that shows sequence frame 0.
     pub offset: i64,
 }
 
-/// A script that builds sequence `seq` in the project open in After Effects. Every clip needs a source
+/// A script that builds the sequences `seqs`, in one folder called `name`, in the project open in After Effects. Every clip needs a source
 /// time: run [`crate::link::settle_offline`] first.
-pub fn script(edit: &Edit, seq: usize, reference: Option<&Reference>) -> Result<String> {
+pub fn script(edit: &Edit, seqs: &[usize], name: &str, references: &[Reference]) -> Result<String> {
     let mut order = Vec::new();
-    nested_first(edit, seq, &mut order, 0)?;
+    for &seq in seqs {
+        nested_first(edit, seq, &mut order, 0)?;
+    }
     let mut items: Vec<Value> = Vec::new();
-    let mut index = vec![None; edit.media.len()];
+    let mut index: Vec<Option<usize>> = vec![None; edit.media.len()];
     let mut comps = Vec::new();
     for &n in &order {
         let s = &edit.sequences[n];
@@ -28,10 +32,14 @@ pub fn script(edit: &Edit, seq: usize, reference: Option<&Reference>) -> Result<
         let mut layers = Vec::new();
         for t in &s.tracks {
             for c in &t.clips {
-                let item = *index[c.media].get_or_insert_with(|| {
+                // Two edits that use one file share one item.
+                let file = |m: usize| edit.media[m].link.as_ref().map(|l| (&l.path, l.sequence));
+                let same = file(c.media).and_then(|f| (0..edit.media.len()).find(|m| index[*m].is_some() && file(*m) == Some(f)));
+                let item = index[c.media].or(same.and_then(|m| index[m])).unwrap_or_else(|| {
                     items.push(item(edit, c.media, s));
                     items.len() - 1
                 });
+                index[c.media] = Some(item);
                 layers.push(layer(edit, s, c, item, t.enabled));
             }
         }
@@ -40,15 +48,16 @@ pub fn script(edit: &Edit, seq: usize, reference: Option<&Reference>) -> Result<
     let comps: Vec<Value> = comps
         .into_iter()
         .map(|(n, s, layers)| {
-            let own = edit.media.iter().position(|m| m.kind == MediaKind::Nested(n)).and_then(|m| index[m]).filter(|_| n != seq);
-            json!({"name": s.name, "width": s.width, "height": s.height, "num": s.rate.num, "den": s.rate.den, "frames": s.duration(), "startFrame": s.start_tc, "item": own, "layers": layers})
+            let own: Vec<usize> = edit.media.iter().zip(&index).filter(|(m, _)| m.kind == MediaKind::Nested(n)).filter_map(|(_, i)| *i).collect();
+            json!({"name": s.name, "width": s.width, "height": s.height, "num": s.rate.num, "den": s.rate.den, "frames": s.duration(), "startFrame": s.start_tc, "items": own, "layers": layers})
         })
         .collect();
     let data = json!({
-        "name": edit.sequences[seq].name,
+        "name": name,
+        "main": order.iter().position(|n| Some(n) == seqs.first()),
         "items": items,
         "comps": comps,
-        "reference": reference.map(|r| json!({"path": slashes(&r.path), "offset": r.offset})),
+        "references": references.iter().map(|r| json!({"comp": order.iter().position(|n| *n == r.seq), "path": slashes(&r.path), "offset": r.offset})).collect::<Vec<_>>(),
     });
     // JSON is a valid ES3 literal once everything outside ASCII is escaped.
     let text: String = data.to_string().chars().flat_map(escape).collect();
@@ -160,7 +169,7 @@ fn round(v: f64) -> f64 {
 }
 
 /// Comp frame at which the clip shows media time `t`.
-fn comp_frame(c: &Clip, t: Tick, rate: FrameRate) -> f64 {
+pub(crate) fn comp_frame(c: &Clip, t: Tick, rate: FrameRate) -> f64 {
     let n = (t - c.src_in.unwrap_or(Tick::ZERO)).seconds() * rate.as_f64() / c.speed;
     if c.reverse { c.rec_out as f64 - n } else { c.rec_in as f64 + n }
 }

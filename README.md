@@ -4,7 +4,13 @@ Any edit in, checked and relinked, then built in After Effects or written out as
 
 ![The window with an edit open, its checks listed under a small timeline](docs/window.png)
 
-Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: not tried yet on Windows or in a real After Effects.
+![The wide window: a split of edit and reference over a timeline with thumbnails](docs/timeline.png)
+
+Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. **Timeline** widens the window: a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
+
+A file with several sequences, or several files dropped together (one list per reel), shows a list to tick. Everything ticked is checked, built in one After Effects script, or prepped into one version with a folder each. Several reference movies dropped together go to the sequences they are named after.
+
+Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: not tried yet on Windows or in a real After Effects.
 
 The same engine runs from the command line:
 
@@ -13,6 +19,7 @@ vcm list  cut.xml
 vcm check cut.edl --ref cut_ref.mov
 vcm ae    cut.xml --media D:\job\footage --ref cut_ref.mov
 vcm prep  cut.xml --media D:\job\footage
+vcm prep  R1.edl R2.edl R3.edl --media D:\job\footage --ref R1.mov --ref R2.mov --ref R3.mov
 ```
 
 Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and OpenTimelineIO. Needs `ffmpeg` and `ffprobe` next to the program or on the PATH, or a folder in `VCM_FFMPEG_DIR`.
@@ -32,6 +39,7 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 - AAF: speed changes and effects cannot be read. The check says so for the whole file, not per shot.
 - Final Cut XML speed ramps come through as a constant speed and are flagged on the shot.
 - A reference built from footage has no sound, repositions or effects. Give the editor's movie to keep them.
+- The viewer shows layers, moves, dissolves and nests, but not effects or blend modes, and it has no sound.
 - Source files stay as they are; colour is not converted. Log footage looks like log.
 - `.prproj` and `.aep` files are not read yet.
 

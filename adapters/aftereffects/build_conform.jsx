@@ -148,17 +148,17 @@
                 }
             }
             comps.push(comp);
-            if (info.item !== null) { items[info.item] = comp; }
+            for (j = 0; j < info.items.length; j++) { items[info.items[j]] = comp; }
         }
-        main = comps[comps.length - 1];
-        if (data.reference) {
-            info = data.comps[data.comps.length - 1];
-            ref = footage({ kind: "file", path: data.reference.path, name: "Reference", width: info.width, height: info.height, num: info.num, den: info.den, seconds: seconds(info.frames, info) });
+        main = comps[data.main];
+        for (i = 0; i < data.references.length; i++) {
+            info = data.comps[data.references[i].comp];
+            ref = footage({ kind: "file", path: data.references[i].path, name: "Reference", width: info.width, height: info.height, num: info.num, den: info.den, seconds: seconds(info.frames, info) });
             ref.parentFolder = footageFolder;
             ref.comment = MARK + " reference";
-            ref = main.layers.add(ref);
+            ref = comps[data.references[i].comp].layers.add(ref);
             ref.name = "REFERENCE (guide, off)";
-            ref.startTime = seconds(-data.reference.offset, info);
+            ref.startTime = seconds(-data.references[i].offset, info);
             ref.guideLayer = true;
             ref.enabled = false;
             if (ref.hasAudio) { ref.audioEnabled = false; }

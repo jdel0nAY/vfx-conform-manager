@@ -4,8 +4,11 @@ use crate::preflight::{Flag, Level, fps};
 use crate::refcheck::{self, Bars, CutState, RefReport};
 use crate::*;
 use serde::Serialize;
+use crate::screen::Screen;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Called while something long runs, with (done, total). Answer `false` to stop.
 pub type Progress<'a> = &'a dyn Fn(i64, i64) -> bool;
@@ -19,68 +22,143 @@ struct Movie {
     frames: Vec<Vec<u8>>,
 }
 
+/// What the checks say about one sequence.
+#[derive(Default)]
+struct Facts {
+    flags: Vec<Flag>,
+    cuts: Option<RefReport>,
+    pictures: Vec<(Clip, f64)>,
+}
+
 pub struct Job {
-    pub path: PathBuf,
+    /// The files opened together, such as one list per reel.
+    pub paths: Vec<PathBuf>,
     asked: ReadOptions,
     /// As read, before any linking.
     received: Edit,
-    pub edit: Edit,
+    pub edit: Arc<Edit>,
+    /// The sequence being looked at.
     pub seq: usize,
+    /// For each sequence, the file it came from.
+    from: Vec<usize>,
     media: Option<PathBuf>,
     link: Option<link::LinkReport>,
     notes: Vec<String>,
-    movie: Option<Movie>,
-    cuts: Option<RefReport>,
-    pictures: Vec<(Clip, f64)>,
-    pub flags: Vec<Flag>,
+    movies: BTreeMap<usize, Movie>,
+    facts: Vec<Facts>,
 }
 
 /// A linked shot below this likeness does not show what the movie shows.
 const ALIKE: f64 = 0.6;
 
+/// Several files as one edit.
+fn read_all(paths: &[PathBuf], asked: &ReadOptions) -> Result<(Edit, Vec<usize>)> {
+    let mut all = Edit::default();
+    let mut from = Vec::new();
+    for (n, path) in paths.iter().enumerate() {
+        let file = file_name(&path.to_string_lossy()).to_string();
+        let mut e = read_edit(path, asked).map_err(|e| if paths.len() > 1 { format!("{file}: {e}") } else { e })?;
+        let (media, seqs) = (all.media.len(), all.sequences.len());
+        e.sequences.iter_mut().flat_map(|s| &mut s.tracks).flat_map(|t| &mut t.clips).for_each(|c| c.media += media);
+        e.media.iter_mut().for_each(|m| {
+            if let MediaKind::Nested(i) = &mut m.kind {
+                *i += seqs;
+            }
+        });
+        from.extend(e.sequences.iter().map(|_| n));
+        if paths.len() > 1 {
+            e.notes.iter_mut().for_each(|t| *t = format!("{file}: {t}"));
+        }
+        if !all.format.split(", ").any(|f| f == e.format) {
+            all.format = if n == 0 { e.format } else { format!("{}, {}", all.format, e.format) };
+        }
+        all.media.append(&mut e.media);
+        all.sequences.append(&mut e.sequences);
+        all.notes.append(&mut e.notes);
+        all.rate_guessed |= e.rate_guessed;
+        all.size_guessed |= e.size_guessed;
+    }
+    Ok((all, from))
+}
+
 impl Job {
-    /// `asked` is what the person said about the file; it is only used where the file is silent.
-    pub fn open(path: &Path, asked: ReadOptions) -> Result<Job> {
-        let received = read_edit(path, &asked)?;
-        let seq = received.sequences.iter().position(|s| !s.nested && s.duration() > 0).or(received.sequences.iter().position(|s| s.duration() > 0)).ok_or("this file has no picture edit in it")?;
-        let mut job = Job { path: path.into(), asked, edit: received.clone(), received, seq, media: None, link: None, notes: vec![], movie: None, cuts: None, pictures: vec![], flags: vec![] };
+    /// `asked` is what the person said about the files; it is only used where they are silent.
+    pub fn open(paths: &[PathBuf], asked: ReadOptions) -> Result<Job> {
+        let (received, from) = read_all(paths, &asked)?;
+        let mut job = Job { paths: paths.into(), asked, edit: Arc::default(), received, seq: 0, from, media: None, link: None, notes: vec![], movies: BTreeMap::new(), facts: vec![] };
+        job.seq = job.main_sequences().first().copied().or(job.received.sequences.iter().position(|s| s.duration() > 0)).ok_or("this file has no picture edit in it")?;
         job.refresh()?;
         Ok(job)
     }
-    pub fn set_sequence(&mut self, seq: usize) -> Result<()> {
+    /// The sequences someone would deliver: not empty, and not only a part of another one.
+    pub fn main_sequences(&self) -> Vec<usize> {
+        self.received.sequences.iter().enumerate().filter(|(_, s)| !s.nested && s.duration() > 0).map(|(i, _)| i).collect()
+    }
+    fn usable(&self, seq: usize) -> Result<()> {
         let s = self.received.sequences.get(seq).ok_or(format!("there is no sequence {}", seq + 1))?;
-        if s.duration() == 0 {
-            return Err(format!("the sequence \"{}\" has no picture", s.name));
-        }
+        if s.duration() == 0 { Err(format!("the sequence \"{}\" has no picture", s.name)) } else { Ok(()) }
+    }
+    pub fn set_sequence(&mut self, seq: usize) -> Result<()> {
+        self.usable(seq)?;
         self.seq = seq;
-        self.refresh()
+        Ok(())
     }
     /// A folder, or any file in it. `None` works offline.
     pub fn set_media(&mut self, place: Option<&Path>) -> Result<()> {
         let before = std::mem::replace(&mut self.media, place.map(Into::into));
         self.refresh().inspect_err(|_| self.media = before)
     }
-    /// The editor's movie, with the height of its burn-in bars if it has any.
+    /// The editor's movie of the sequence being looked at, with the height of its burn-in bars if it has any.
     pub fn set_reference(&mut self, movie: Option<(&str, Bars)>, tick: Progress) -> Result<()> {
+        let seq = self.seq;
         let Some((path, bars)) = movie else {
-            self.movie = None;
-            return self.refresh();
+            self.movies.remove(&seq);
+            self.facts[seq] = self.look(seq);
+            return Ok(());
         };
         let probe = media::probe(path)?;
         // The movie knows the frame rate and size when the list does not say.
-        if (self.received.rate_guessed || self.received.size_guessed) && probe.rate.is_some() {
-            let known = ReadOptions { rate: self.asked.rate.or(probe.rate), size: self.asked.size.or(Some((probe.width, probe.height.saturating_sub(bars.top + bars.bottom)))) };
-            self.received = read_edit(&self.path, &known)?;
-            self.seq = self.seq.min(self.received.sequences.len() - 1);
-        }
-        let rate = self.received.sequences[self.seq].rate;
+        let learn = (self.received.rate_guessed || self.received.size_guessed) && probe.rate.is_some();
+        let known = ReadOptions { rate: self.asked.rate.or(probe.rate), size: self.asked.size.or(Some((probe.width, probe.height.saturating_sub(bars.top + bars.bottom)))) };
+        let received = if learn { Some(read_all(&self.paths, &known)?.0) } else { None };
+        let rate = received.as_ref().unwrap_or(&self.received).sequences[seq].rate;
         let frames = if same_rate(probe.rate, rate) { refcheck::thumbnails(path, rate, bars, probe.frames.unwrap_or(0), tick)? } else { vec![] };
-        self.movie = Some(Movie { path: path.into(), probe, bars, frames });
-        self.refresh()
+        self.movies.insert(seq, Movie { path: path.into(), probe, bars, frames });
+        if let Some(r) = received {
+            self.received = r;
+            return self.refresh();
+        }
+        self.facts[seq] = self.look(seq);
+        Ok(())
     }
-    /// Say the frame rate or size the file does not state.
+    /// Several movies at once: each goes to the sequence it is named after. Returns the ones that fit none.
+    pub fn set_references(&mut self, movies: &[String], bars: Bars, tick: Progress) -> Result<Vec<String>> {
+        if let [one] = movies {
+            return self.set_reference(Some((one, bars)), tick).map(|_| vec![]);
+        }
+        let plain = |t: &str| -> String { t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+        let stem = |p: &Path| plain(&p.file_stem().unwrap_or_default().to_string_lossy());
+        let looking = self.seq;
+        let mut lost = Vec::new();
+        for (n, movie) in movies.iter().enumerate() {
+            let name = stem(Path::new(movie));
+            // The longest name wins: `teaser_30s_ref` belongs to `teaser_30s`, not to `teaser`.
+            let fits = self.main_sequences().into_iter().flat_map(|i| [(i, plain(&self.received.sequences[i].name)), (i, stem(&self.paths[self.from[i]]))]).filter(|(_, k)| !k.is_empty() && name.contains(k.as_str())).max_by_key(|(i, k)| (k.len(), std::cmp::Reverse(*i)));
+            let Some((seq, _)) = fits else {
+                lost.push(file_name(movie).to_string());
+                continue;
+            };
+            self.seq = seq;
+            let part = |done: i64, total: i64| tick(n as i64 * 1000 + if total > 0 { (done * 1000 / total).min(1000) } else { 0 }, movies.len() as i64 * 1000);
+            let done = self.set_reference(Some((movie, bars)), &part);
+            self.seq = looking;
+            done?;
+        }
+        Ok(lost)
+    }
+    /// Say the frame rate or size the files do not state.
     pub fn set_known(&mut self, asked: ReadOptions) -> Result<()> {
-        self.received = read_edit(&self.path, &asked)?;
+        self.received = read_all(&self.paths, &asked)?.0;
         self.asked = asked;
         self.refresh()
     }
@@ -90,38 +168,63 @@ impl Job {
         let link = self.media.as_deref().map(|m| link::link(&mut edit, m, &media::probe)).transpose()?;
         self.notes = link::settle_offline(&mut edit);
         self.link = link;
-        self.flags = preflight::check(&edit, self.seq);
-        self.cuts = None;
-        self.pictures.clear();
-        let s = &edit.sequences[self.seq];
-        if let Some(m) = self.movie.as_ref().filter(|m| !m.frames.is_empty() && same_rate(m.probe.rate, s.rate)) {
+        self.edit = Arc::new(edit);
+        self.facts = (0..self.edit.sequences.len()).map(|i| self.look(i)).collect();
+        Ok(())
+    }
+    fn look(&self, seq: usize) -> Facts {
+        let s = &self.edit.sequences[seq];
+        let mut facts = Facts { flags: preflight::check(&self.edit, seq), ..Default::default() };
+        if self.paths.len() > 1 {
+            // Remarks about one file do not belong to the others.
+            let others: Vec<String> = self.paths.iter().enumerate().filter(|(n, _)| *n != self.from[seq]).map(|(_, p)| format!("{}: ", file_name(&p.to_string_lossy()))).collect();
+            facts.flags.retain(|f| f.track > 0 || !others.iter().any(|o| f.what.starts_with(o.as_str())));
+        }
+        if let Some(m) = self.movies.get(&seq).filter(|m| !m.frames.is_empty() && same_rate(m.probe.rate, s.rate)) {
             let hint = m.probe.start_tc.map(|tc| s.start_tc - tc).filter(|o| *o >= 0 && *o < m.frames.len() as i64);
             let r = refcheck::compare(s, &m.frames, hint);
             if self.media.is_some() {
-                self.pictures = refcheck::pictures(&edit, s, &m.frames, r.offset);
+                facts.pictures = refcheck::pictures(&self.edit, s, &m.frames, r.offset);
             }
-            self.cuts = Some(r);
+            facts.cuts = Some(r);
         }
-        self.edit = edit;
-        Ok(())
+        facts
+    }
+    /// Pictures of the sequence being looked at. It has its own copy, so it can work during a long job.
+    pub fn screen(&self) -> Screen {
+        let movie = self.movies.get(&self.seq).map(|m| crate::screen::Movie { path: m.path.clone(), probe: m.probe.clone(), bars: m.bars, offset: self.offset(self.seq) });
+        Screen::new(self.edit.clone(), self.seq, movie)
+    }
+    fn offset(&self, seq: usize) -> i64 {
+        self.facts[seq].cuts.as_ref().map_or(0, |r| r.offset)
     }
 
-    fn sequence(&self) -> &Sequence {
-        &self.edit.sequences[self.seq]
-    }
     /// File name of the edit, safe to use in new file names.
     pub fn name(&self) -> String {
-        safe(&self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
+        let first = safe(&self.paths[0].file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+        if self.paths.len() > 1 { format!("{first}_and_{}_more", self.paths.len() - 1) } else { first }
+    }
+    /// Name for one sequence's files: the edit's, or the sequence's own when there are several.
+    fn title(&self, seq: usize) -> String {
+        let main = self.main_sequences();
+        if main == [seq] {
+            return self.name();
+        }
+        let name = |i: usize| safe(&self.edit.sequences[i].name);
+        // Windows does not tell `Reel` from `reel`.
+        let twin = (0..self.edit.sequences.len()).any(|i| i != seq && name(i).eq_ignore_ascii_case(&name(seq)));
+        if twin { format!("{}_{}", name(seq), seq + 1) } else { name(seq) }
     }
     /// Where things go unless told otherwise: `EDITNAME_conform`, beside the edit.
     pub fn default_root(&self) -> PathBuf {
-        self.path.with_file_name(format!("{}_conform", self.name()))
+        self.paths[0].with_file_name(format!("{}_conform", self.name()))
     }
 
-    /// Everything known so far, as text.
-    pub fn report(&self) -> String {
+    /// Everything known about one sequence, as text.
+    pub fn report(&self, seq: usize) -> String {
+        let facts = &self.facts[seq];
         let mut t = String::new();
-        let s = self.sequence();
+        let s = &self.edit.sequences[seq];
         let _ = writeln!(t, "{} | {} | {}x{} | {} | {} frames from {}", self.edit.format, s.name, s.width, s.height, fps(s.rate), s.duration(), s.tc(0));
         if let Some(r) = &self.link {
             let _ = writeln!(t, "\nFootage: {} linked, {} missing, {} unclear", r.linked.len(), r.missing.len(), r.ambiguous.len());
@@ -138,14 +241,14 @@ impl Job {
             t.push_str("\nFootage: offline\n");
         }
         self.notes.iter().for_each(|m| { let _ = writeln!(t, "  note      {m}"); });
-        let count = |l| self.flags.iter().filter(|f| f.level == l).count();
+        let count = |l| facts.flags.iter().filter(|f| f.level == l).count();
         let _ = writeln!(t, "\nCheck for After Effects: {} risky, {} will change", count(Level::Risky), count(Level::WillChange));
-        for f in &self.flags {
+        for f in &facts.flags {
             let place = if f.track == 0 { "whole edit".into() } else { format!("V{} {} {}", f.track, s.tc(f.frame), f.clip) };
             let _ = writeln!(t, "  {}  {place}: {}. {}", if f.level == Level::Risky { "RISKY " } else { "change" }, f.what, f.action);
         }
-        let Some(m) = &self.movie else { return t };
-        let Some(r) = &self.cuts else {
+        let Some(m) = self.movies.get(&seq) else { return t };
+        let Some(r) = &facts.cuts else {
             let _ = writeln!(t, "\nReference: runs at {}, the edit at {}; its cuts cannot be compared frame by frame", m.probe.rate.map(fps).unwrap_or_default(), fps(s.rate));
             return t;
         };
@@ -160,71 +263,94 @@ impl Job {
         if !r.extra.is_empty() {
             let _ = writeln!(t, "  the movie also jumps at {} place(s) the edit does not cut: {}{}", r.extra.len(), r.extra.iter().take(12).map(|f| s.tc(*f)).collect::<Vec<_>>().join(" "), if r.extra.len() > 12 { " ..." } else { "" });
         }
-        if self.movie_short() > 0 {
-            let _ = writeln!(t, "  the movie ends {} frames before the edit", self.movie_short());
+        if self.movie_short(seq) > 0 {
+            let _ = writeln!(t, "  the movie ends {} frames before the edit", self.movie_short(seq));
         }
         if self.media.is_some() {
-            let bad: Vec<_> = self.pictures.iter().filter(|x| x.1 < ALIKE).collect();
-            let _ = writeln!(t, "  picture: {} of {} linked shots look like the movie", self.pictures.len() - bad.len(), self.pictures.len());
+            let bad: Vec<_> = facts.pictures.iter().filter(|x| x.1 < ALIKE).collect();
+            let _ = writeln!(t, "  picture: {} of {} linked shots look like the movie", facts.pictures.len() - bad.len(), facts.pictures.len());
             bad.iter().for_each(|(c, v)| { let _ = writeln!(t, "  DIFFERENT {} {} (likeness {v:.2})", s.tc(c.cut), c.name); });
         }
         t
     }
-    fn movie_short(&self) -> i64 {
-        self.cuts.as_ref().map_or(0, |r| (self.sequence().duration() - (r.movie_frames - r.offset)).max(0))
+    fn movie_short(&self, seq: usize) -> i64 {
+        self.facts[seq].cuts.as_ref().map_or(0, |r| (self.edit.sequences[seq].duration() - (r.movie_frames - r.offset)).max(0))
     }
 
-    /// The script that builds the edit in After Effects.
-    pub fn write_ae(&self, root: &Path) -> Result<Written> {
-        let mut edit = self.edit.clone();
+    /// One script that builds the sequences `seqs` in After Effects.
+    pub fn write_ae(&self, root: &Path, seqs: &[usize]) -> Result<Written> {
+        self.chosen(seqs)?;
+        let mut edit = (*self.edit).clone();
         for l in edit.media.iter_mut().filter_map(|m| m.link.as_mut()) {
             l.path = absolute(Path::new(&l.path))?;
         }
-        let offset = self.cuts.as_ref().map_or(0, |r| r.offset);
-        let reference = self.movie.as_ref().map(|m| absolute(Path::new(&m.path)).map(|path| ae::Reference { path, offset })).transpose()?;
-        let script = ae::script(&edit, self.seq, reference.as_ref())?;
-        keep_received(&self.path, root)?;
+        let references = seqs.iter().filter_map(|i| Some((*i, self.movies.get(i)?))).map(|(seq, m)| absolute(Path::new(&m.path)).map(|path| ae::Reference { seq, path, offset: self.offset(seq) })).collect::<Result<Vec<_>>>()?;
+        let one = seqs.len() == 1;
+        let name = if one { self.title(seqs[0]) } else { self.name() };
+        let script = ae::script(&edit, seqs, if one { &edit.sequences[seqs[0]].name } else { &name }, &references)?;
+        self.keep_received(root)?;
         let (dir, version) = next_version(&root.join("AfterEffects"))?;
-        let name = self.name();
         let file = dir.join(format!("{name}_{version}_build.jsx"));
         write_new(&file, &script)?;
-        write_new(&dir.join(format!("{name}_{version}_check.txt")), &self.report())?;
+        write_new(&dir.join(format!("{name}_{version}_check.txt")), &seqs.iter().map(|i| self.report(*i)).collect::<Vec<_>>().join("\n\n"))?;
         Ok(Written { dir, file, version, summary: String::new() })
     }
-
-    /// The clean conform package. A run that fails or is stopped leaves no half package behind.
-    pub fn write_prep(&self, root: &Path, options: &prep::PrepOptions, tick: Progress) -> Result<Written> {
-        let options = prep::PrepOptions { prefix: safe(&options.prefix), ..options.clone() };
-        let (clean, changes) = prep::prepare(&self.edit, self.seq, &options);
-        let s = &clean.sequences[0];
-        if s.duration() == 0 {
-            return Err("nothing is left after cleaning; every clip was hidden, switched off or a title".into());
+    fn chosen(&self, seqs: &[usize]) -> Result<()> {
+        if seqs.is_empty() {
+            return Err("tick at least one sequence".into());
         }
-        keep_received(&self.path, root)?;
-        let (dir, version) = next_version(&root.join("Prep"))?;
-        let done = self.fill_prep(&dir, &version, &clean, &changes, &options, tick);
-        if done.is_err() {
-            // This folder was made a moment ago, by this call.
-            let _ = std::fs::remove_dir_all(&dir);
-        }
-        done
+        seqs.iter().try_for_each(|i| self.usable(*i))
+    }
+    fn keep_received(&self, root: &Path) -> Result<()> {
+        self.paths.iter().try_for_each(|p| keep_received(p, root))
     }
 
-    fn fill_prep(&self, dir: &Path, version: &str, clean: &Edit, changes: &[prep::Change], options: &prep::PrepOptions, tick: Progress) -> Result<Written> {
+    /// The clean conform package; with several sequences, one folder each in the same version. A run
+    /// that fails or is stopped leaves no half package behind.
+    pub fn write_prep(&self, root: &Path, seqs: &[usize], options: &prep::PrepOptions, tick: Progress) -> Result<Written> {
+        self.chosen(seqs)?;
+        let options = prep::PrepOptions { prefix: safe(&options.prefix), ..options.clone() };
+        let clean: Vec<_> = seqs.iter().map(|i| (*i, prep::prepare(&self.edit, *i, &options))).collect();
+        if let Some((i, _)) = clean.iter().find(|(_, (c, _))| c.sequences[0].duration() == 0) {
+            return Err(format!("nothing is left of \"{}\" after cleaning; every clip was hidden, switched off or a title", self.edit.sequences[*i].name));
+        }
+        self.keep_received(root)?;
+        let (dir, version) = next_version(&root.join("Prep"))?;
+        let total: i64 = clean.iter().map(|(_, (c, _))| c.sequences[0].duration()).sum();
+        let (mut before, mut summary) = (0, String::new());
+        for (i, (edit, changes)) in &clean {
+            let part = |done: i64, _: i64| tick(before + done, total);
+            let title = self.title(*i);
+            let into = if seqs.len() > 1 { dir.join(&title) } else { dir.clone() };
+            let made = std::fs::create_dir_all(&into).map_err(|e| e.to_string()).and_then(|_| self.fill_prep(*i, &into, &format!("{title}_{version}"), edit, changes, &options, &part));
+            match made {
+                Ok(text) => summary += &text,
+                Err(e) => {
+                    // This folder was made a moment ago, by this call.
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return Err(e);
+                }
+            }
+            before += edit.sequences[0].duration();
+        }
+        Ok(Written { file: dir.clone(), dir, version, summary })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_prep(&self, seq: usize, dir: &Path, title: &str, clean: &Edit, changes: &[prep::Change], options: &prep::PrepOptions, tick: Progress) -> Result<String> {
         let s = &clean.sequences[0];
         let shots = s.clips().filter(|(_, c)| c.shot.as_ref().is_some_and(|n| !n.contains("_L"))).count();
-        let mut t = format!("\nPrep: {shots} shot(s) on {} track(s), {} change(s)\n", s.tracks.len(), changes.len());
+        let mut t = format!("\nPrep: {}, {shots} shot(s) on {} track(s), {} change(s)\n", self.edit.sequences[seq].name, s.tracks.len(), changes.len());
         changes.iter().for_each(|c| { let _ = writeln!(t, "  {} {}: {}", s.tc(c.frame), c.clip, c.what); });
-        let title = format!("{}_{version}", self.name());
         for i in 0..s.tracks.len() {
             write_new(&dir.join(format!("{title}_V{}.edl", i + 1)), &write::edl(clean, s, i, &format!("{title}_V{}", i + 1)))?;
         }
-        let (xml, lost) = write::xml(clean, s, &title)?;
+        let (xml, lost) = write::xml(clean, s, title)?;
         lost.iter().for_each(|l| { let _ = writeln!(t, "  XML: {l}"); });
         write_new(&dir.join(format!("{title}.xml")), &xml)?;
         write_new(&dir.join(format!("{title}_shots.csv")), &write::shot_list(clean, s, options.handles))?;
-        let offset = self.cuts.as_ref().map_or(0, |r| r.offset);
-        let picture = match &self.movie {
+        let offset = self.offset(seq);
+        let picture = match self.movies.get(&seq) {
             Some(m) if m.bars == Bars::default() && same_rate(m.probe.rate, s.rate) => Some(render::Picture::Movie { path: &m.path, offset }),
             _ if clean.media.iter().any(|m| m.link.is_some()) => Some(render::Picture::Footage),
             _ => None,
@@ -233,17 +359,18 @@ impl Job {
             Some(p) => {
                 let _ = writeln!(t, "  reference movies made from {}", if matches!(p, render::Picture::Footage) { "the footage (no repositions, effects or sound)" } else { "the editor's movie" });
                 let (c, b) = (dir.join(format!("{title}_REF_clean.mp4")), dir.join(format!("{title}_REF_data.mp4")));
-                render::reference(clean, s, &p, &render::Outputs { clean: &c, burnin: &b, title: &title }, tick)?;
+                render::reference(clean, s, &p, &render::Outputs { clean: &c, burnin: &b, title }, tick)?;
             }
             None => t.push_str("  no reference movie: give the footage or the editor's movie to get one\n"),
         }
-        write_new(&dir.join(format!("{title}_report.txt")), &format!("{}{t}", self.report()))?;
-        Ok(Written { dir: dir.into(), file: dir.into(), version: version.into(), summary: t })
+        write_new(&dir.join(format!("{title}_report.txt")), &format!("{}{t}", self.report(seq)))?;
+        Ok(t)
     }
 
     /// What a window needs to draw.
     pub fn view(&self) -> View {
-        let s = self.sequence();
+        let s = &self.edit.sequences[self.seq];
+        let facts = &self.facts[self.seq];
         let level = |l: Level| if l == Level::Risky { "risky" } else { "change" };
         let mut items: Vec<Item> = Vec::new();
         if let Some(l) = &self.link {
@@ -265,10 +392,10 @@ impl Job {
                 items.push(Item { kind: "change", track: 0, frame: 0, tc: String::new(), clip: String::new(), what: n.clone(), action: String::new() });
             }
         }
-        for f in &self.flags {
+        for f in &facts.flags {
             items.push(Item { kind: level(f.level), track: f.track, frame: f.frame, tc: if f.track > 0 { s.tc(f.frame) } else { String::new() }, clip: f.clip.clone(), what: f.what.clone(), action: f.action.clone() });
         }
-        if let Some(r) = &self.cuts {
+        if let Some(r) = &facts.cuts {
             for c in &r.cuts {
                 let (what, action) = match c.state {
                     CutState::Ok => continue,
@@ -277,11 +404,11 @@ impl Job {
                 };
                 items.push(Item { kind: "reference", track: 0, frame: c.frame, tc: s.tc(c.frame), clip: c.shot.clone(), what, action: action.into() });
             }
-            for (c, _) in self.pictures.iter().filter(|p| p.1 < ALIKE) {
+            for (c, _) in facts.pictures.iter().filter(|p| p.1 < ALIKE) {
                 items.push(Item { kind: "reference", track: 0, frame: c.cut, tc: s.tc(c.cut), clip: c.name.clone(), what: "Linked picture does not look like the movie".into(), action: "Wrong take, slipped shot, resize, grade or temp VFX".into() });
             }
-            if self.movie_short() > 0 {
-                items.push(Item { kind: "reference", track: 0, frame: r.movie_frames - r.offset, tc: s.tc(r.movie_frames - r.offset), clip: String::new(), what: format!("The movie ends {} frames before the edit", self.movie_short()), action: String::new() });
+            if self.movie_short(self.seq) > 0 {
+                items.push(Item { kind: "reference", track: 0, frame: r.movie_frames - r.offset, tc: s.tc(r.movie_frames - r.offset), clip: String::new(), what: format!("The movie ends {} frames before the edit", self.movie_short(self.seq)), action: String::new() });
             }
         }
         let tracks = s.tracks.iter().enumerate().map(|(t, track)| {
@@ -293,18 +420,42 @@ impl Job {
                         state = i.kind;
                     }
                 }
-                Block { from: c.rec_in, to: c.rec_out, cut: c.cut, name: c.name.clone(), tc: s.tc(c.cut), state, enabled: c.enabled && track.enabled, source: write::file_label(&self.edit, c), source_tc: timecode(write::source_tc(&self.edit, s, c, c.cut.clamp(c.rec_in, c.rec_out - 1)), s.rate, s.drop) }
+                Block { from: c.rec_in, to: c.rec_out, cut: c.cut, name: c.name.clone(), tc: s.tc(c.cut), state, enabled: c.enabled && track.enabled, offline: !matches!(m.kind, MediaKind::Black | MediaKind::Color(_) | MediaKind::Nested(_)) && m.link.is_none(), source: write::file_label(&self.edit, c), source_tc: timecode(write::source_tc(&self.edit, s, c, c.cut.clamp(c.rec_in, c.rec_out - 1)), s.rate, s.drop) }
             });
             clips.collect()
         });
         View {
-            path: self.path.display().to_string(),
-            file: self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            path: self.paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"),
+            file: match &self.paths[..] {
+                [one] => file_name(&one.to_string_lossy()).to_string(),
+                many => format!("{} edits", many.len()),
+            },
             format: self.edit.format.clone(),
-            sequences: self.edit.sequences.iter().map(|s| SeqView { name: s.name.clone(), nested: s.nested, empty: s.duration() == 0 }).collect(),
+            sequences: self.edit.sequences.iter().enumerate().map(|(i, s)| {
+                let f = &self.facts[i];
+                let missing = |c: &Clip| { let m = &self.edit.media[c.media]; m.is_file() && m.link.is_none() };
+                SeqView {
+                    name: s.name.clone(),
+                    file: file_name(&self.paths[self.from[i]].to_string_lossy()).to_string(),
+                    nested: s.nested,
+                    empty: s.duration() == 0,
+                    length: timecode(s.duration(), s.rate, false),
+                    risky: f.flags.iter().filter(|f| f.level == Level::Risky).count(),
+                    missing: if self.link.is_some() { s.clips().filter(|(_, c)| missing(c)).count() } else { 0 },
+                    reference: self.movies.contains_key(&i),
+                    off: f.cuts.as_ref().map_or(0, |r| r.count(|c| *c != CutState::Ok)) + f.pictures.iter().filter(|p| p.1 < ALIKE).count(),
+                }
+            }).collect(),
             seq: self.seq,
             size: format!("{}x{}", s.width, s.height),
             fps: fps(s.rate),
+            rate: s.rate.as_f64(),
+            width: s.width,
+            height: s.height,
+            marks: facts.cuts.as_ref().map_or(vec![], |r| {
+                let own = r.cuts.iter().filter_map(|c| match c.state { CutState::Ok => Some((c.frame, "ok")), CutState::Off(d) => Some((c.frame + d, "off")), CutState::NotSeen => None });
+                own.chain(r.extra.iter().map(|f| (*f, "extra"))).collect()
+            }),
             rate_guessed: self.edit.rate_guessed,
             size_guessed: self.edit.size_guessed,
             frames: s.duration(),
@@ -315,9 +466,9 @@ impl Job {
             drop: s.drop,
             tracks: tracks.collect(),
             media: self.link.as_ref().zip(self.media.as_ref()).map(|(l, p)| MediaView { path: p.display().to_string(), linked: l.linked.len(), total: l.linked.len() + l.missing.len() + l.ambiguous.len() }),
-            reference: self.movie.as_ref().map(|m| {
-                let ok = self.cuts.as_ref().map_or(0, |r| r.count(|c| *c == CutState::Ok));
-                RefView { path: m.path.clone(), compared: self.cuts.is_some(), ok, total: self.cuts.as_ref().map_or(0, |r| r.cuts.len()), fps: m.probe.rate.map(fps).unwrap_or_default() }
+            reference: self.movies.get(&self.seq).map(|m| {
+                let ok = facts.cuts.as_ref().map_or(0, |r| r.count(|c| *c == CutState::Ok));
+                RefView { path: m.path.clone(), compared: facts.cuts.is_some(), ok, total: facts.cuts.as_ref().map_or(0, |r| r.cuts.len()), fps: m.probe.rate.map(fps).unwrap_or_default() }
             }),
             items,
             out: self.default_root().display().to_string(),
@@ -344,6 +495,11 @@ pub struct View {
     pub seq: usize,
     pub size: String,
     pub fps: String,
+    pub rate: f64,
+    pub width: u32,
+    pub height: u32,
+    /// Where the reference movie changes picture, in sequence frames: `ok`, `off` or `extra`.
+    pub marks: Vec<(i64, &'static str)>,
     pub rate_guessed: bool,
     pub size_guessed: bool,
     pub frames: i64,
@@ -361,8 +517,16 @@ pub struct View {
 #[derive(Clone, Debug, Serialize)]
 pub struct SeqView {
     pub name: String,
+    pub file: String,
     pub nested: bool,
     pub empty: bool,
+    pub length: String,
+    pub risky: usize,
+    /// Clips without their file; 0 while working offline on purpose.
+    pub missing: usize,
+    pub reference: bool,
+    /// Cuts or pictures that do not match the reference.
+    pub off: usize,
 }
 /// One clip on the small timeline.
 #[derive(Clone, Debug, Serialize)]
@@ -375,6 +539,8 @@ pub struct Block {
     /// `ok`, `change`, `risky` or `missing`.
     pub state: &'static str,
     pub enabled: bool,
+    /// No picture: a file that is not linked, or a title.
+    pub offline: bool,
     pub source: String,
     pub source_tc: String,
 }

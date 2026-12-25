@@ -89,8 +89,8 @@ pub fn reference(edit: &Edit, s: &Sequence, picture: &Picture, out: &Outputs, ti
     fed
 }
 
-fn fit_filter(w: u32, h: u32, still: bool) -> String {
-    format!("{}scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt709:out_range=tv,pad={w}:{h}:-1:-1:black,setsar=1,format=yuv420p", if still { "select=eq(n\\,0)," } else { "" })
+fn fit_filter(w: u32, h: u32, still: bool, probe: &Probe) -> String {
+    format!("{}scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt709:out_range=tv{},pad={w}:{h}:-1:-1:black,setsar=1,format=yuv420p", if still { "select=eq(n\\,0)," } else { "" }, crate::media::matrix(probe))
 }
 
 fn frame_size(w: u32, h: u32) -> usize {
@@ -105,8 +105,9 @@ fn black(w: u32, h: u32) -> Vec<u8> {
 }
 
 fn feed_movie(path: &str, offset: i64, s: &Sequence, w: u32, h: u32, total: i64, sink: &mut impl Write, tick: crate::job::Progress) -> Result<()> {
-    let rate = crate::media::probe(path)?.rate.unwrap_or(s.rate);
-    let mut r = Frames::open(path, false, rate, offset.max(0), &fit_filter(w, h, false), "yuv420p", frame_size(w, h))?;
+    let probe = crate::media::probe(path)?;
+    let rate = probe.rate.unwrap_or(s.rate);
+    let mut r = Frames::open(path, false, rate, offset.max(0), &fit_filter(w, h, false, &probe), "yuv420p", frame_size(w, h))?;
     let empty = black(w, h);
     let mut buf = empty.clone();
     let mut more = true;
@@ -151,7 +152,7 @@ impl Player {
         let Some(l) = &m.link else { return Ok(p) };
         let rate = l.probe.rate.unwrap_or(s.rate);
         let (first, last) = source_frames(edit, s, c);
-        let mut r = Frames::open(&l.path, l.sequence, rate, first.max(0), &fit_filter(w, h, m.still), "yuv420p", frame_size(w, h))?;
+        let mut r = Frames::open(&l.path, l.sequence, rate, first.max(0), &fit_filter(w, h, m.still, &l.probe), "yuv420p", frame_size(w, h))?;
         p.first = first.max(0);
         p.at = p.first - 1;
         if c.reverse {

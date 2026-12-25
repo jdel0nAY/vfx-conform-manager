@@ -15,11 +15,17 @@
     <button id="open0" class="main">Open an edit</button>
   </section>
 
+  <aside>
   <header>
-    <div class="line"><strong id="file"></strong><button id="open" class="quiet">Open</button></div>
-    <div class="line"><select id="seq" aria-label="Sequence"></select><span id="facts"></span></div>
-    <div id="guess" class="line" hidden><label for="fps">This list has no frame rate. It is</label><select id="fps"><option>23.976</option><option>24</option><option>25</option><option>29.97</option><option>30</option><option>50</option><option>59.94</option><option>60</option></select><button id="setfps" class="quiet">Use it</button></div>
+    <div class="line"><strong id="file"></strong><button id="wide" class="quiet" aria-pressed="false">Timeline</button><button id="open" class="quiet">Open</button></div>
+    <div class="line"><span id="facts"></span></div>
+    <div id="guess" class="line" hidden><label for="fps">No frame rate in this list. It is</label><select id="fps"><option>23.976</option><option>24</option><option>25</option><option>29.97</option><option>30</option><option>50</option><option>59.94</option><option>60</option></select><button id="setfps" class="quiet">Use it</button></div>
   </header>
+
+  <section id="seqs" hidden>
+    <label class="all"><input type="checkbox" id="all"><span id="ticked"></span></label>
+    <ul id="seqlist"></ul>
+  </section>
 
   <section id="time">
     <canvas id="line" tabindex="0" role="img" aria-label="Timeline. Click a clip to see its checks"></canvas>
@@ -46,6 +52,19 @@
     <div id="status" role="status" aria-live="polite"><span></span><button id="act" class="quiet" hidden></button><i></i></div>
     <div id="go"><button id="ae" class="main">Build for After Effects</button><button id="prep">Prep package</button><button id="more" aria-label="Options" aria-expanded="false" aria-controls="options"><svg viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.8"/><circle cx="6" cy="11" r="1.8"/></svg></button></div>
   </footer>
+  </aside>
+
+  <main id="stage">
+    <div id="screen"><canvas id="picture"></canvas><div id="names"></div><p id="nopic"></p></div>
+    <div id="transport">
+      <div id="modes" role="group" aria-label="What to look at"><button data-m="edit">Edit</button><button data-m="ref">Reference</button><button data-m="split">Split</button><button data-m="diff">Difference</button></div>
+      <button id="prev" title="Previous cut (up arrow)" aria-label="Previous cut"><svg viewBox="0 0 16 16"><path d="M4 3v10M13 3 6 8l7 5z"/></svg></button>
+      <button id="play" title="Play (space)" aria-label="Play"><svg viewBox="0 0 16 16"><path class="p" d="M4 2.5 13 8l-9 5.5z"/><path class="s" d="M4 3h3v10H4zM9.5 3h3v10h-3z"/></svg></button>
+      <button id="next" title="Next cut (down arrow)" aria-label="Next cut"><svg viewBox="0 0 16 16"><path d="M12 3v10M3 3l7 5-7 5z"/></svg></button>
+      <span id="tc"></span><span id="under"></span>
+    </div>
+    <div id="lanes"><canvas id="big" tabindex="0" role="img" aria-label="Timeline with pictures. Arrow keys step a frame"></canvas></div>
+  </main>
 </div>
 <script src="app.js"></script>
 </body>

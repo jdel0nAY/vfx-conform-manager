@@ -73,6 +73,10 @@ if (require.main === module) {
     const s = log.show(main, f), want = r.start + Math.floor((f - r.from) * r.step);
     if (!s || s.name !== r.name || s.frame !== want) { if (bad++ < 10) console.log(`frame ${f}: ${s && s.name} ${s && s.frame}, should be ${r.name} ${want}`); }
   }
+  const comps = log.items.filter(i => i.type === "comp"), refs = comps.filter(c => c.stack.some(l => l.guideLayer && !l.enabled && l.locked)).length, wanted = +(process.argv[3] || 0);
+  if (wanted && (comps.length !== wanted || refs !== wanted)) { bad++; console.log(`${comps.length} comps and ${refs} references, should be ${wanted}`); }
+  const footage = log.items.filter(i => "path" in i && !/_ref|REF_/.test(i.path)).map(i => i.path);
+  if (new Set(footage).size !== footage.length) { bad++; console.log("a file was imported twice"); }
   const frames = Math.round(main.duration * main.fps);
   console.log(`After Effects stand-in: ${frames} frames (want ${total}), ${bad} wrong, ${main.stack.length} layers, undo ${log.undo === 101 ? "one step" : "BROKEN"}, alerts ${log.alerts.length}`);
   process.exit(bad || frames !== total || log.undo !== 101 || log.alerts.length ? 1 : 0);
