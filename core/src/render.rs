@@ -1,5 +1,6 @@
 //! The reference movies: one clean, one with the data in bars added above and below the picture.
 use crate::Result;
+use crate::develop::{Develop, Looks};
 use crate::media::{Frames, tool};
 use crate::model::*;
 use crate::write::{file_label, source_frames, source_tc};
@@ -30,6 +31,9 @@ pub struct Outputs<'a> {
     pub burnin: &'a Path,
     /// Shown at the top left, e.g. `Teaser v003`.
     pub title: &'a str,
+    /// How each file is shown, and ffmpeg's name for the curve that gives.
+    pub looks: &'a Looks,
+    pub curve: &'a str,
 }
 
 pub fn reference(edit: &Edit, s: &Sequence, picture: &Picture, out: &Outputs, tick: crate::job::Progress) -> Result<()> {
@@ -65,14 +69,14 @@ pub fn reference(edit: &Edit, s: &Sequence, picture: &Picture, out: &Outputs, ti
             cmd.args(["-map", "1:a:0", "-c:a", "aac", "-b:a", "256k"]);
         }
         cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-g", &nominal(s.rate).max(1).to_string()]);
-        cmd.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
+        cmd.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", out.curve, "-color_range", "tv"]);
         cmd.args(["-t", &format!("{:.6}", total as f64 / s.rate.as_f64()), "-timecode", &s.tc(0), "-movflags", "+faststart"]).arg(path);
     }
     let mut child = cmd.stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg could not be started ({e})"))?;
     let mut sink = child.stdin.take().ok_or("ffmpeg has no input")?;
     let fed = match picture {
-        Picture::Movie { path, offset } => feed_movie(path, *offset, s, w, h, total, &mut sink, tick),
-        Picture::Footage => feed_footage(edit, s, w, h, total, &mut sink, tick),
+        Picture::Movie { path, offset } => feed_movie(path, *offset, s, w, h, total, out.looks, &mut sink, tick),
+        Picture::Footage => feed_footage(edit, s, w, h, total, out.looks, &mut sink, tick),
     };
     drop(sink);
     if fed.as_ref().is_err_and(|e| e == crate::job::STOPPED) {
@@ -104,10 +108,39 @@ fn black(w: u32, h: u32) -> Vec<u8> {
     v
 }
 
-fn feed_movie(path: &str, offset: i64, s: &Sequence, w: u32, h: u32, total: i64, sink: &mut impl Write, tick: crate::job::Progress) -> Result<()> {
+/// The frames of one file as yuv420p at the size of the picture, through its look if it has one.
+struct Shown {
+    frames: Frames,
+    look: Option<Develop>,
+    raw: Vec<u8>,
+    size: (u32, u32),
+}
+
+impl Shown {
+    #[allow(clippy::too_many_arguments)]
+    fn open(path: &str, sequence: bool, rate: FrameRate, first: i64, (w, h): (u32, u32), still: bool, probe: &Probe, looks: &Looks) -> Result<Shown> {
+        let look = looks.get(path).map(|c| Develop::new(probe, w, h, c, ""));
+        let frames = match &look {
+            Some(d) => Frames::open(path, sequence, rate, first, &d.filter, &d.pix, d.bytes)?,
+            None => Frames::open(path, sequence, rate, first, &fit_filter(w, h, still, probe), "yuv420p", frame_size(w, h))?,
+        };
+        Ok(Shown { frames, look, raw: Vec::new(), size: (w, h) })
+    }
+    fn next(&mut self, buf: &mut Vec<u8>) -> bool {
+        let Some(d) = &self.look else { return self.frames.next(buf) };
+        let more = self.frames.next(&mut self.raw);
+        if more {
+            *buf = d.yuv420(&self.raw, self.size.0, self.size.1);
+        }
+        more
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn feed_movie(path: &str, offset: i64, s: &Sequence, w: u32, h: u32, total: i64, looks: &Looks, sink: &mut impl Write, tick: crate::job::Progress) -> Result<()> {
     let probe = crate::media::probe(path)?;
     let rate = probe.rate.unwrap_or(s.rate);
-    let mut r = Frames::open(path, false, rate, offset.max(0), &fit_filter(w, h, false, &probe), "yuv420p", frame_size(w, h))?;
+    let mut r = Shown::open(path, false, rate, offset.max(0), (w, h), false, &probe, looks)?;
     let empty = black(w, h);
     let mut buf = empty.clone();
     let mut more = true;
@@ -126,7 +159,7 @@ fn feed_movie(path: &str, offset: i64, s: &Sequence, w: u32, h: u32, total: i64,
 /// The frames of one clip, asked for in order. Every sequence frame is mapped to a source frame by
 /// number, so speed changes need no filter and cannot drift.
 struct Player {
-    frames: Option<Frames>,
+    frames: Option<Shown>,
     /// Source frame now in `buf`.
     at: i64,
     buf: Vec<u8>,
@@ -136,7 +169,7 @@ struct Player {
 }
 
 impl Player {
-    fn open(edit: &Edit, s: &Sequence, c: &Clip, w: u32, h: u32) -> Result<Player> {
+    fn open(edit: &Edit, s: &Sequence, c: &Clip, w: u32, h: u32, looks: &Looks) -> Result<Player> {
         let mut p = Player { frames: None, at: -1, buf: black(w, h), kept: Vec::new(), first: 0 };
         let m = &edit.media[c.media];
         if let MediaKind::Color(rgb) = &m.kind {
@@ -152,7 +185,7 @@ impl Player {
         let Some(l) = &m.link else { return Ok(p) };
         let rate = l.probe.rate.unwrap_or(s.rate);
         let (first, last) = source_frames(edit, s, c);
-        let mut r = Frames::open(&l.path, l.sequence, rate, first.max(0), &fit_filter(w, h, m.still, &l.probe), "yuv420p", frame_size(w, h))?;
+        let mut r = Shown::open(&l.path, l.sequence, rate, first.max(0), (w, h), m.still, &l.probe, looks)?;
         p.first = first.max(0);
         p.at = p.first - 1;
         if c.reverse {
@@ -188,7 +221,8 @@ impl Player {
     }
 }
 
-fn feed_footage(edit: &Edit, s: &Sequence, w: u32, h: u32, total: i64, sink: &mut impl Write, tick: crate::job::Progress) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn feed_footage(edit: &Edit, s: &Sequence, w: u32, h: u32, total: i64, looks: &Looks, sink: &mut impl Write, tick: crate::job::Progress) -> Result<()> {
     let clips: Vec<&Clip> = s.tracks.iter().filter(|t| t.enabled).flat_map(|t| &t.clips).filter(|c| c.enabled).collect();
     let mut open: HashMap<usize, Player> = HashMap::new();
     let empty = black(w, h);
@@ -215,7 +249,7 @@ fn feed_footage(edit: &Edit, s: &Sequence, w: u32, h: u32, total: i64, sink: &mu
         let mut image = empty.clone();
         for (i, mix) in stack.into_iter().rev() {
             if let std::collections::hash_map::Entry::Vacant(e) = open.entry(i) {
-                e.insert(Player::open(edit, s, clips[i], w, h)?);
+                e.insert(Player::open(edit, s, clips[i], w, h, looks)?);
             }
             let c = clips[i];
             let m = &edit.media[c.media];

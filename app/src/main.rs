@@ -99,6 +99,27 @@ async fn remap(app: AppHandle, clips: Vec<(usize, usize)>, files: Vec<String>, o
     .await
 }
 
+/// The color space of files or whole folders; none goes back to what the files say.
+#[tauri::command]
+async fn set_space(app: AppHandle, places: Vec<String>, space: Option<String>) -> Result<View> {
+    change(app, move |job, _| opened(job)?.set_space(&places, space.as_deref())).await
+}
+
+#[tauri::command]
+async fn set_look(app: AppHandle, view: String) -> Result<View> {
+    change(app, move |job, _| opened(job)?.set_view(&view)).await
+}
+
+/// The show's own OpenColorIO config; none for the built-in one.
+#[tauri::command]
+async fn set_ocio(app: AppHandle, path: Option<String>) -> Result<View> {
+    change(app, move |job, _| {
+        let gone = opened(job)?.set_config(path.as_deref())?;
+        if gone.is_empty() { Ok(()) } else { Err(format!("this config does not have some of your choices, so they were dropped: {}", gone.join(", "))) }
+    })
+    .await
+}
+
 /// No paths removes the movie. Several go to the sequences they are named after.
 #[tauri::command]
 async fn set_reference(app: AppHandle, paths: Vec<String>, top: u32, bottom: u32) -> Result<View> {
@@ -231,13 +252,14 @@ fn show_last(app: AppHandle, state: State<App>) -> Result<()> {
     app.opener().reveal_item_in_dir(last).map_err(|e| e.to_string())
 }
 
-/// `edit`, `folder` or `movie`; empty when the person cancels. Edits and movies can be several.
+/// `edit`, `folder`, `ocio` or `movie`; empty when the person cancels. Edits and movies can be several.
 #[tauri::command]
 async fn pick(app: AppHandle, what: String) -> Result<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let d = app.dialog().file();
         let picked = match what.as_str() {
             "edit" => d.add_filter("Edits", &["edl", "xml", "fcpxml", "aaf", "otio"]).blocking_pick_files(),
+            "ocio" => d.add_filter("OpenColorIO configs", &["ocio", "ocioz"]).blocking_pick_file().map(|f| vec![f]),
             "movie" => d.add_filter("Movies", &["mov", "mp4", "mxf", "m4v", "avi", "mkv"]).blocking_pick_files(),
             _ => d.blocking_pick_folder().map(|f| vec![f]),
         };
@@ -263,7 +285,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_rate, build_ae, build_prep, stop, show_last, pick, first, is_folder])
+        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_space, set_look, set_ocio, set_rate, build_ae, build_prep, stop, show_last, pick, first, is_folder])
         .run(tauri::generate_context!());
     if let Err(e) = run {
         eprintln!("the window could not start: {e}");

@@ -1,0 +1,49 @@
+"""A colour chart in every kind of file, and the check of the movies made from it. The values are the official
+OpenColorIO's (core/tests/fixtures/color_truth.csv).
+  tests/color_chart.py make FOLDER
+  tests/color_chart.py check FOLDER MOVIE VIEW"""
+import csv, json, os, struct, subprocess, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+W, H = 640, 360
+# File name, and whether the space has to be said by hand because nothing in the file tells.
+FILES = {"ACEScg": ("Q_ACEScg.exr", 0), "S-Log3 S-Gamut3": ("R_S-Log3_S-Gamut3.mov", 0), "ARRI LogC3 (EI800)": ("A_LogC3.mov", 0), "ARRI LogC4": ("B_LogC4.mov", 0), "S-Log3 S-Gamut3.Cine": ("C_SLog3_SGamut3Cine.mov", 0), "V-Log V-Gamut": ("D_VLog_VGamut.mov", 0),
+         "CanonLog3 CinemaGamut D55": ("E_clog.mov", 1), "Log3G10 REDWideGamutRGB": ("F_Log3G10.mov", 0), "BMDFilm WideGamut Gen5": ("G_bmd.mov", 1), "DaVinci Intermediate WideGamut": ("H_dwg.mov", 1),
+         "Apple Log": ("I_AppleLog.mov", 0), "ACEScct": ("J_ACEScct.mov", 0), "ACES2065-1": ("K_ACES2065-1.exr", 0), "Linear Rec.709 (sRGB)": ("L_lin_rec709.exr", 0),
+         "Rec.2100-PQ - Display | ACES 2.0 - HDR 1000 nits (Rec.2020)": ("M_hdr.mov", 0), "Rec.1886 Rec.709 - Display | ACES 1.0 - SDR Video": ("N_graded.mov", 1),
+         "Rec.1886 Rec.709 - Display | ACES 2.0 - SDR 100 nits (Rec.709)": ("O_graded.mov", 1), "sRGB - Display | ACES 1.0 - SDR Video": ("P_graded.mov", 1)}
+def table():
+    t = {}
+    for r in csv.reader(open(HERE + "/../core/tests/fixtures/color_truth.csv"), delimiter=";"):
+        s = t.setdefault(r[0], {"in": {}, "views": {}}); v = [float(x) for x in r[2:]]
+        s["in"].setdefault(r[1], []).append(v[:3]); s["views"].setdefault(r[1], []).append(v[3:])
+    return t
+def make(out):
+    os.makedirs(out + "/media"); clips = []; edl = ["TITLE: chart", "FCM: NON-DROP FRAME", ""]; tc = lambda f: "01:00:%02d:%02d" % (f // 24, f % 24)
+    for n, (space, d) in enumerate(table().items()):
+        name, say = FILES[space]; path = f"{out}/media/{name}"; patches = next(iter(d["in"].values()))
+        if name.endswith("exr"):
+            rows = b"".join(struct.pack("<f", patches[x // 64][c]) for c in (1, 2, 0) for x in range(W))
+            raw = b"".join(rows[c * W * 4:(c + 1) * W * 4] * H for c in range(3)); src = "gbrpf32le"
+            enc = ["-c:v", "exr", "-format", "half" if name[0] == "K" else "float", "-update", "1"]; frames = 1
+        else:
+            row = b"".join(struct.pack("<3H", *[round(min(max(c, 0), 1) * 65535) for c in patches[x // 64]]) for x in range(W)); raw = row * H * 24; src = "rgb48le"; frames = 24
+            m = ("bt2020", "smpte2084", "bt2020nc", "bt2020") if "PQ" in space else ("bt709", "bt709", "bt709", "bt709") if "graded" in name else ("unknown", "unknown", "bt709", "bt709")
+            enc = ["-vf", f"scale=out_color_matrix={m[3]}:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p10le", "-c:v", "prores_ks", "-profile:v", "4444", "-qscale:v", "1", "-color_primaries", m[0], "-color_trc", m[1], "-colorspace", m[2]]
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", src, "-s", f"{W}x{H}", "-r", "24", "-i", "-", *enc, "-frames:v", str(frames), path], input=raw, check=True)
+        edl += ["%03d  AX V C 00:00:00:00 00:00:00:08 %s %s" % (n + 1, tc(n * 8), tc(n * 8 + 8)), "* FROM CLIP NAME: " + name, ""]
+        clips.append({"file": name, "space": space, "say": bool(say), "views": d["views"]})
+    open(out + "/chart.edl", "w").write("\n".join(edl)); json.dump({"clips": clips}, open(out + "/chart.json", "w"))
+    print("\n".join(f"{c['file']}={c['space']}" for c in clips if c["say"]))
+def check(out, movie, view):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", movie, "-vf", "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, check=True).stdout
+    bad = 0; worst = 0; seen = 0
+    for n, c in enumerate(json.load(open(out + "/chart.json"))["clips"]):
+        for k, want in enumerate(c["views"].get(view, [])):
+            at = (((n * 8 + 4) * H + 180) * W + k * 64 + 32) * 3; got = raw[at:at + 3]; want = [min(max(x, 0), 1) * 255 for x in want]
+            seen += 1
+            # Next to black one step of a 10-bit file is about 5 of 255 on this curve, so 10 is allowed there.
+            ok = all(abs(a - b) <= (3 if b > 10 else 10) for a, b in zip(got, want))
+            worst = max([worst] + [abs(a - b) for a, b in zip(got, want) if b > 10])
+            if not ok: bad += 1; print(c["file"], "patch", k, "is", list(got), "should be", [round(x) for x in want])
+    print(f"movie chart, {view}: {seen} patches, {bad} wrong, worst difference {worst:.1f} of 255 (near black left out)"); sys.exit(bool(bad or not seen))
+make(sys.argv[2]) if sys.argv[1] == "make" else check(*sys.argv[2:])

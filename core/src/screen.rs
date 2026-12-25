@@ -2,6 +2,7 @@
 //! nests, but no effects and no blend modes. For looking at; nothing here is written out.
 use crate::Result;
 use crate::ae::comp_frame;
+use crate::develop::{Develop, Looks};
 use crate::media::{Frames, matrix};
 use crate::model::*;
 use crate::refcheck::Bars;
@@ -48,12 +49,14 @@ pub struct Screen {
     pub before: Arc<Edit>,
     pub seq: usize,
     pub movie: Option<Movie>,
+    /// How each file is shown.
+    pub looks: Arc<Looks>,
     readers: Vec<Reader>,
 }
 
 impl Screen {
     pub fn new(edit: Arc<Edit>, seq: usize, movie: Option<Movie>) -> Screen {
-        Screen { before: edit.clone(), edit, seq, movie, readers: Vec::new() }
+        Screen { before: edit.clone(), edit, seq, movie, looks: Arc::default(), readers: Vec::new() }
     }
     /// The edit at sequence frame `f`, at most `width` pixels wide.
     pub fn edit(&mut self, f: i64, width: u32) -> Result<Image> {
@@ -82,8 +85,20 @@ impl Screen {
             return Some(Image::filled(w, h, [0, 0, 0, 255]));
         }
         let crop = if m.bars == Bars::default() { String::new() } else { format!("crop=iw:ih-{}:0:{},", m.bars.top + m.bars.bottom, m.bars.top) };
+        if let Some(chain) = self.looks.get(&m.path) {
+            let inside = Probe { height: m.probe.height.saturating_sub(m.bars.top + m.bars.bottom), ..m.probe.clone() };
+            let d = Develop::new(&inside, w, h, chain, &crop);
+            let part = self.read(&m.path, false, rate, at, &d.filter, d.width, d.height, Some(&d))?;
+            let mut out = Image::filled(w, h, [0, 0, 0, 255]);
+            let (x, y) = ((w - part.width) / 2, (h - part.height) / 2);
+            for (row, line) in part.rgba.chunks_exact(part.width as usize * 4).enumerate() {
+                let to = (((y as usize + row) * w as usize) + x as usize) * 4;
+                out.rgba[to..to + line.len()].copy_from_slice(line);
+            }
+            return Some(out);
+        }
         let filter = format!("{crop}scale={w}:{h}:force_original_aspect_ratio=decrease{},pad={w}:{h}:-1:-1:black,format=rgba", matrix(&m.probe));
-        self.read(&m.path, false, rate, at, &filter, w, h)
+        self.read(&m.path, false, rate, at, &filter, w, h, None)
     }
     /// The first picture of one clip, `height` pixels high.
     pub fn thumb(&mut self, track: usize, clip: usize, height: u32) -> Option<Image> {
@@ -136,11 +151,15 @@ impl Screen {
         let Some(l) = &m.link else { return Some(Image::filled(w, h, OFFLINE)) };
         let rate = l.probe.rate.or(m.rate).unwrap_or(s.rate);
         let at = if m.still { 0 } else { rate.frame_at(c.source_at(f, s.rate).unwrap_or(Tick::ZERO)).max(0) };
-        self.read(&l.path, l.sequence, rate, at, &format!("scale={w}:{h}{},format=rgba", matrix(&l.probe)), w, h).or(Some(Image::filled(w, h, OFFLINE)))
+        if let Some(chain) = self.looks.get(&l.path) {
+            let d = Develop::exact(&l.probe, w, h, chain);
+            return self.read(&l.path, l.sequence, rate, at, &d.filter, w, h, Some(&d)).or(Some(Image::filled(w, h, OFFLINE)));
+        }
+        self.read(&l.path, l.sequence, rate, at, &format!("scale={w}:{h}{},format=rgba", matrix(&l.probe)), w, h, None).or(Some(Image::filled(w, h, OFFLINE)))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn read(&mut self, path: &str, sequence: bool, rate: FrameRate, want: i64, filter: &str, w: u32, h: u32) -> Option<Image> {
+    fn read(&mut self, path: &str, sequence: bool, rate: FrameRate, want: i64, filter: &str, w: u32, h: u32, develop: Option<&Develop>) -> Option<Image> {
         const AHEAD: i64 = 24;
         const OPEN: usize = 6;
         let key = format!("{path}|{filter}");
@@ -149,7 +168,7 @@ impl Screen {
             Some(i) => self.readers.remove(i),
             None => {
                 self.readers.retain(|r| r.key != key);
-                let mut frames = Frames::open(path, sequence, rate, want, filter, "rgba", (w * h * 4) as usize).ok()?;
+                let mut frames = Frames::open(path, sequence, rate, want, filter, develop.map_or("rgba", |d| &d.pix), develop.map_or((w * h * 4) as usize, |d| d.bytes)).ok()?;
                 let mut buf = Vec::new();
                 if !frames.next(&mut buf) {
                     return None;
@@ -165,7 +184,7 @@ impl Screen {
             }
             r.at += 1;
         }
-        let image = Image { width: w, height: h, rgba: r.buf.clone() };
+        let image = Image { width: w, height: h, rgba: develop.map_or_else(|| r.buf.clone(), |d| d.rgba8(&r.buf)) };
         self.readers.insert(0, r);
         self.readers.truncate(OPEN);
         Some(image)

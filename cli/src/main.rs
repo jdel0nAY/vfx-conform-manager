@@ -9,6 +9,7 @@ const HELP: &str = "VFX Conform Manager (engine)
   vcm list  EDIT...                   sequences in the files
   vcm check EDIT... [options]         what will change or break, before anything is written
   vcm ae    EDIT... [options]         a script that builds the edit in After Effects
+  vcm colors [WORD]                   color spaces and views; * marks the usual ones
   vcm prep  EDIT... [options]         a clean conform package: EDLs, XML, shot list, reference movies
 
 EDIT is an EDL, Final Cut or Premiere XML, FCPXML, AAF or OTIO file. Give several to work on them
@@ -24,6 +25,10 @@ together, such as one list per reel.
   --fps N          frame rate, for a list that does not say (24, 23.976, 25, 29.97 ...)
   --size WxH       picture size, for a file that does not say
   --out FOLDER     where to write (default: EDITNAME_conform next to the edit)
+  --color PATH=SPACE  the color space of a file, or of everything in a folder; repeat it. Without it
+                   the files' own tags and names decide, and what nobody can tell is reported
+  --view VIEW      what to look through (default: Rec.1886 Rec.709, ACES 2.0 SDR), or `off`
+  --ocio FILE      the show's own OpenColorIO config instead of the built-in ACES ones
   --prefix TEXT    shot name prefix for prep (default SH)
   --handles N      extra frames expected at each end of a shot (default 8)
 
@@ -34,6 +39,7 @@ struct Args {
     edits: Vec<PathBuf>,
     refs: Vec<String>,
     shots: Vec<PathBuf>,
+    colors: Vec<String>,
     options: std::collections::HashMap<String, String>,
 }
 
@@ -44,6 +50,15 @@ fn args() -> Result<Args> {
         println!("{HELP}");
         std::process::exit(0);
     }
+    if command == "colors" {
+        let list = color::Library::built_in()?;
+        let word = it.collect::<Vec<_>>().join(" ").to_lowercase();
+        for (title, entries) in [("COLOR SPACES (a display as a source means its inverse)", &list.spaces), ("VIEWS", &list.views)] {
+            println!("{title}");
+            entries.iter().filter(|e| e.id.to_lowercase().contains(&word)).for_each(|e| println!("  {} {}", if e.short { "*" } else { " " }, e.id));
+        }
+        std::process::exit(0);
+    }
     let mut it = it.peekable();
     let mut edits: Vec<PathBuf> = Vec::new();
     while let Some(e) = it.next_if(|a| !a.starts_with("--")) {
@@ -52,18 +67,19 @@ fn args() -> Result<Args> {
     if edits.is_empty() {
         return Err("give an edit file; see `vcm help`".into());
     }
-    let (mut refs, mut shots) = (Vec::new(), Vec::new());
+    let (mut refs, mut shots, mut colors) = (Vec::new(), Vec::new(), Vec::new());
     let mut options = std::collections::HashMap::new();
     while let Some(k) = it.next() {
-        let name = k.strip_prefix("--").filter(|n| ["seq", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
+        let name = k.strip_prefix("--").filter(|n| ["seq", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles", "color", "view", "ocio"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
         let value = it.next().ok_or(format!("{k} needs a value"))?;
         match name {
             "ref" => refs.push(value),
             "shots" => shots.push(value.into()),
+            "color" => colors.push(value),
             _ => { options.insert(name.to_string(), value); }
         }
     }
-    Ok(Args { command, edits, refs, shots, options })
+    Ok(Args { command, edits, refs, shots, colors, options })
 }
 
 fn rate(text: &str) -> Result<FrameRate> {
@@ -115,6 +131,16 @@ fn run() -> Result<()> {
         None => vec![job.seq],
     };
     job.set_sequence(*seqs.first().ok_or("there is no sequence to work on")?)?;
+    if let Some(p) = opt("ocio") {
+        job.set_config(Some(p))?;
+    }
+    if let Some(v) = opt("view") {
+        job.set_view(if v.eq_ignore_ascii_case("off") { color::OFF } else { v })?;
+    }
+    for c in &a.colors {
+        let (place, space) = c.rsplit_once('=').ok_or(format!("--color needs PATH=SPACE, not {c}"))?;
+        job.set_space(&[place.into()], Some(space))?;
+    }
     if let Some(p) = opt("media") {
         job.set_media(Some(Path::new(p)))?;
     }
@@ -126,6 +152,9 @@ fn run() -> Result<()> {
         for lost in job.set_references(&a.refs, bars, &on)? {
             return Err(format!("{lost} is not named after any sequence; give it alone with --seq"));
         }
+    }
+    if let Some(p) = job.unused_choices().first() {
+        return Err(format!("--color: no file in use at {p}"));
     }
     for i in &seqs {
         job.set_sequence(*i)?;

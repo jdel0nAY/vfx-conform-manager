@@ -1,6 +1,6 @@
 //! Reading pictures through ffprobe and ffmpeg. Files are only ever read.
 use crate::Result;
-use crate::model::{Probe, nominal};
+use crate::model::{ColorTags, Probe, nominal};
 use craft_timeline::{FrameRate, edl};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -67,22 +67,82 @@ pub fn probe(path: &str) -> Result<Probe> {
     let Some(s) = streams.iter().find(|s| s["codec_type"] == "video") else { return Ok(p) };
     p.width = s["width"].as_u64().unwrap_or(0) as u32;
     p.height = s["height"].as_u64().unwrap_or(0) as u32;
+    // ffmpeg turns phone clips the right way up before anything else.
+    if s["side_data_list"].as_array().into_iter().flatten().filter_map(|d| d["rotation"].as_f64()).any(|r| r.abs() % 180.0 == 90.0) {
+        (p.width, p.height) = (p.height, p.width);
+    }
     let pix = s["pix_fmt"].as_str().unwrap_or("");
     // HD that does not say its colour matrix is Rec. 709; ffmpeg would take it for SD.
-    p.assume_709 = pix.starts_with("yuv") && p.height >= 720 && matches!(s["color_space"].as_str(), None | Some("unknown" | "unspecified"));
+    p.no_matrix = pix.starts_with("yuv") && matches!(s["color_space"].as_str(), None | Some("unknown" | "unspecified"));
+    p.assume_709 = p.no_matrix && p.height >= 720;
     p.alpha = ["yuva", "rgba", "bgra", "argb", "abgr", "gbrap", "ya8", "ya16", "yaf", "pal8"].iter().any(|a| pix.starts_with(a));
+    p.pix = pix.into();
+    p.color = color_tags(path, s, &v["format"]);
     let ratio = |t: &str| t.split_once('/').and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?))).filter(|r| r.0 > 0 && r.1 > 0);
     p.rate = s["r_frame_rate"].as_str().and_then(ratio).map(|(n, d)| FrameRate::new(n, d));
     let number = |v: &serde_json::Value| v.as_str().and_then(|t| t.parse::<f64>().ok());
     p.frames = number(&s["nb_frames"]).map(|n| n as i64).or_else(|| {
         let secs = number(&s["duration"]).or(number(&v["format"]["duration"]))?;
         Some((secs * p.rate?.as_f64()).round() as i64)
-    });
+        }).or_else(|| is_image(path).then_some(1));
     let tc = std::iter::once(&s["tags"]["timecode"]).chain(streams.iter().map(|s| &s["tags"]["timecode"])).chain([&v["format"]["tags"]["timecode"]]).find_map(|t| t.as_str());
     if let (Some(tc), Some(rate)) = (tc.and_then(edl::parse_tc), p.rate) {
         p.start_tc = Some(tc.frames(rate, false));
     }
     Ok(p)
+}
+
+fn color_tags(path: &str, stream: &serde_json::Value, format: &serde_json::Value) -> ColorTags {
+    let said = |k: &str| stream[k].as_str().filter(|v| !["unknown", "unspecified", "reserved"].contains(v)).unwrap_or("").to_string();
+    let mut c = ColorTags { transfer: said("color_transfer"), primaries: said("color_primaries"), camera: vec![] };
+    for (k, v) in [&stream["tags"], &format["tags"]].into_iter().filter_map(|t| t.as_object()).flatten() {
+        let k = k.to_lowercase();
+        if ["gamma", "color", "colour", "gamut", "log"].iter().any(|w| k.contains(w)) && let Some(v) = v.as_str() {
+            c.camera.push((k, v.into()));
+        }
+    }
+    if path.to_lowercase().ends_with(".exr") && let Some(name) = exr_primaries(path) {
+        c.primaries = name.into();
+    }
+    // Sony cameras write what they shot in a small file beside the clip: C0001.MXF, C0001M01.XML.
+    let beside = std::path::Path::new(path).with_extension("");
+    for end in ["M01.XML", "M01.xml"] {
+        let Ok(text) = std::fs::read_to_string(format!("{}{end}", beside.display())) else { continue };
+        let Ok(doc) = roxmltree::Document::parse(&text) else { continue };
+        for (name, key) in [("CaptureGammaEquation", "sony gamma"), ("CaptureColorPrimaries", "sony gamut")] {
+            c.camera.extend(doc.descendants().find(|n| n.attribute("name") == Some(name)).and_then(|n| n.attribute("value")).map(|v| (key.to_string(), v.to_string())));
+        }
+        break;
+    }
+    c
+}
+
+/// The primaries an EXR names in its header; ffprobe does not show them.
+fn exr_primaries(path: &str) -> Option<&'static str> {
+    let mut b = Vec::new();
+    std::fs::File::open(path).ok()?.take(1 << 16).read_to_end(&mut b).ok()?;
+    if !b.starts_with(&[0x76, 0x2f, 0x31, 0x01]) {
+        return None;
+    }
+    let mut rest = b.get(8..)?;
+    let text = |r: &mut &[u8]| -> Option<Vec<u8>> {
+        let n = r.iter().position(|c| *c == 0)?;
+        let t = r[..n].to_vec();
+        *r = &r[n + 1..];
+        Some(t)
+    };
+    loop {
+        let name = text(&mut rest).filter(|n| !n.is_empty())?;
+        text(&mut rest)?;
+        let size = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+        let value = rest.get(4..size.checked_add(4)?)?;
+        rest = &rest[size + 4..];
+        if name == b"chromaticities" && size == 32 {
+            let v: Vec<f32> = value.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let known: [(&str, [f32; 6]); 4] = [("ap0", [0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.077]), ("ap1", [0.713, 0.293, 0.165, 0.83, 0.128, 0.044]), ("bt709", [0.64, 0.33, 0.3, 0.6, 0.15, 0.06]), ("bt2020", [0.708, 0.292, 0.17, 0.797, 0.131, 0.046])];
+            return Some(known.iter().find(|(_, k)| k.iter().zip(&v).all(|(a, b)| (a - b).abs() < 0.002)).map_or("other", |k| k.0));
+        }
+    }
 }
 
 /// Raw frames from a file, starting exactly at frame `first`.

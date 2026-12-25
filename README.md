@@ -19,6 +19,15 @@ A file with several sequences, or several files dropped together (one list per r
 - **Remap** lists the shots of the edit on one side and the new files on the other. Pick as many files as shots and press Replace, change a version, or go back to the original. Several files that fit one shot are shown, never guessed.
 - **Original** in the viewer shows the old picture; Split and Difference compare with it.
 
+**Color** says what space every file is in, and shows the edit and writes the reference movies through one view:
+
+![Color: files with their spaces on the left, the picture through the view on the right](docs/color.png)
+
+- The space comes from the camera's notes in the file, its tags, the colours an EXR names, or a name like `A001_LogC4.mov`. Each file shows which. When nothing says, only half is said, or two things disagree, it is marked unknown and shown as it is until you set it, for one file or a whole folder. Only a camera's own note wins over a Rec.709 tag, because cameras put that tag on log too.
+- ACES 2.0 and ACES 1.x are built in. Every display and view is there as something to look through, and as an inverse for pictures that are already graded for it (`Rec.1886 Rec.709 - Display | ACES 1.0 - SDR Video`). The menus show the usual ones; tick **Show all** for the rest.
+- A show's own OpenColorIO config (`.ocio`, `.ocioz`) can be used instead.
+- A graded Rec.709 or sRGB file stays exactly as it is. Source files are never changed.
+
 Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: not tried yet on Windows or in a real After Effects.
 
 The same engine runs from the command line:
@@ -28,6 +37,8 @@ vcm list  cut.xml
 vcm check cut.edl --ref cut_ref.mov
 vcm ae    cut.xml --media D:\job\footage --ref cut_ref.mov
 vcm prep  cut.xml --media D:\job\footage
+vcm prep  cut.xml --media D:\job\footage --color "D:\job\footage\b_cam=ARRI LogC4"
+vcm colors LogC
 vcm ae    cut.xml --media D:\job\footage --shots D:\job\comps --shots D:\job\grade
 vcm prep  R1.edl R2.edl R3.edl --media D:\job\footage --ref R1.mov --ref R2.mov --ref R3.mov
 ```
@@ -55,12 +66,17 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 - Final Cut XML speed ramps come through as a constant speed and are flagged on the shot.
 - A reference built from footage has no sound, repositions or effects. Give the editor's movie to keep them.
 - The viewer shows layers, moves, dissolves and nests, but not effects or blend modes, and it has no sound.
-- The viewer does no colour management: linear EXR looks dark there, and is left to After Effects.
 - New shots are found for a list with its own shot names, or by the original's file name. A folder name alone (`SH010/comp.0001.exr`) is not used; map those by hand.
-- Source files stay as they are; colour is not converted. Log footage looks like log.
+- Color covers the viewer and the reference movies. After Effects gets the files as they are, so set their color there; the check lists which.
+- Reference movies are 8-bit Rec.709 or sRGB. With an HDR or cinema view they are made through ACES SDR for Rec.1886, and the report says so. A config with only HDR or cinema views gets a warning in the report instead.
+- Converting is exact, not a lookup table, so it is slow: HD log footage through ACES 2.0 took about 0.3 seconds a frame on 4 cores, against 0.03 for Rec.709.
+- A log clip that carries only a Rec.709 tag, with no camera note and nothing in its name, cannot be told from a graded one. The panel then says "Rec.709 tag in the file": look at the picture.
+- An HDR tag does not say how bright the grade was; it is taken as 1000 nits.
+- LogC3 is taken as EI 800. CDL and LUT files are not read. Camera raw (R3D, ARRIRAW, BRAW) cannot be opened.
+- Dissolves and opacity are mixed after the view, as an editor on a Rec.709 timeline sees them.
 - `.prproj` files are not read yet, and `.aep` files only through the export script. From an After Effects edit, speed ramps come through as a constant speed; text, shapes, effects, masks, mattes and 3D are named on the shot and left out; sound is not carried.
 
-`core/` has the logic, `adapters/` the scripts that run inside other apps, `cli/` the command, `app/` the window. Built on [craft-libs](https://github.com/storytold/craft-libs) (MIT or Apache 2.0), pinned to one commit. Sample edits in `core/tests/fixtures/otio` come from the OpenTimelineIO project (Apache 2.0). See `VERIFY.md` and `docs/`.
+`core/` has the logic, `adapters/` the scripts that run inside other apps, `cli/` the command, `app/` the window. Built on [craft-libs](https://github.com/storytold/craft-libs) (MIT or Apache 2.0), pinned to one commit, and [ocio](https://crates.io/crates/ocio) (BSD-3-Clause), a Rust port of OpenColorIO with its ACES configs. Sample edits in `core/tests/fixtures/otio` come from the OpenTimelineIO project (Apache 2.0). See `VERIFY.md` and `docs/`.
 
 ## Licence
 [MIT](LICENSE). The sample edits in `core/tests/fixtures/otio` keep their own Apache 2.0 licence.

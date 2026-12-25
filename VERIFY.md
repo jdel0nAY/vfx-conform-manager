@@ -3,8 +3,9 @@
 ## Without an Adobe app
 1. `cargo test`: readers, Prep, linking, After Effects data.
 2. `cargo build --release && tests/end_to_end.sh`: 240 made-up frames, each carrying its own number, compared with `tests/truth.json` in both reference movies and in the After Effects script (run in a stand-in, which is not After Effects). It puts made-up renders over three shots (a newer version, a speed change in the render, a backwards shot from a grade) and checks every frame again. It also builds two edits in one script, and checks that the viewer shows the right movie frame 300 times, in order and jumping around.
-3. Optional, local only: `VCM_SOLO=folder cargo test --release --test refcheck -- --ignored --nocapture sol_levante`. The folder holds `anim.mov` (Netflix Open Content, `SolLevante_Animatics_ver1_H264.mov`, CC BY 4.0) and `SolLevante_Animatics_ver1_H264.otio` from github.com/darbyjohnston/otio-oc-examples.
-4. The window, on Linux: build `vcm-app` (see the readme), then `xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session python3 tests/drive_window.py NEW_FOLDER MEDIA_FOLDER`. It opens, links, compares, steps, plays, builds, stops halfway, makes packages of one and of several sequences, and replaces shots by name, by version and by hand. It needs `webkit2gtk-driver`. The file dialogs are not covered.
+3. `tests/color.sh NEW_FOLDER`: a colour chart in 18 kinds of file (14 camera and working spaces, HDR, three graded pictures), through ACES 2.0 and ACES 1.0, in the reference movies and the viewer. The right values come from the official OpenColorIO 2.6.0 (`tests/make_color_truth.py`). Pass: within 3 of 255 in the 8-bit pictures (10 next to black, where one step of a 10-bit file is about 5). `cargo test` checks the conversion itself within one 10-bit step, that every space and view in the menus works, that unclear files are asked about, and that a show's own config is read by its own names. In the menus test a right number is not checked for each entry, only that there is one.
+4. Optional, local only: `VCM_SOLO=folder cargo test --release --test refcheck -- --ignored --nocapture sol_levante`. The folder holds `anim.mov` (Netflix Open Content, `SolLevante_Animatics_ver1_H264.mov`, CC BY 4.0) and `SolLevante_Animatics_ver1_H264.otio` from github.com/darbyjohnston/otio-oc-examples.
+5. The window, on Linux: build `vcm-app` (see the readme), then `xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session python3 tests/drive_window.py NEW_FOLDER MEDIA_FOLDER`. It opens, links, compares, steps, plays, builds, stops halfway, makes packages of one and of several sequences, replaces shots by name, by version and by hand, and sets color for a folder. It needs `webkit2gtk-driver`. The file dialogs are not covered.
 
 ## In the real After Effects, on Windows (not done yet)
 Write down the After Effects version first.
@@ -24,4 +25,4 @@ Write down the After Effects version first.
 Evidence: the check output, one screenshot of the timeline, the version number.
 
 ## Not covered yet
-Real After Effects, the window on Windows (WebView2, dialogs, dropping files, "Show" in Explorer), Windows paths on a real drive, ProRes/MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.
+Real After Effects, the window on Windows (WebView2, dialogs, dropping files, "Show" in Explorer), Windows paths on a real drive, files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.

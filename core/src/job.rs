@@ -4,6 +4,8 @@ use crate::preflight::{Flag, Level, fps};
 use crate::refcheck::{self, Bars, CutState, RefReport};
 use crate::*;
 use serde::Serialize;
+use crate::color::{self, Color, Entry, Reading};
+use crate::develop::Looks;
 use crate::screen::Screen;
 use crate::swap::{self, Choice, Render};
 use std::collections::BTreeMap;
@@ -84,6 +86,11 @@ pub struct Job {
     new_flags: Vec<Vec<Flag>>,
     movies: BTreeMap<usize, Movie>,
     facts: Vec<Facts>,
+    color: Color,
+    /// How the viewer shows each file.
+    looks: Arc<Looks>,
+    /// What is worth saying about colour, for each sequence.
+    color_flags: Vec<Vec<Flag>>,
 }
 
 /// A linked shot below this likeness does not show what the movie shows.
@@ -123,7 +130,7 @@ impl Job {
     /// `asked` is what the person said about the files; it is only used where they are silent.
     pub fn open(paths: &[PathBuf], asked: ReadOptions) -> Result<Job> {
         let (received, from) = read_all(paths, &asked)?;
-        let mut job = Job { paths: paths.into(), asked, plain: Arc::default(), edit: Arc::default(), received, seq: 0, from, media: None, link: None, notes: vec![], shots: vec![], renders: vec![], handles: 8, picks: BTreeMap::new(), swaps: vec![], new_flags: vec![], movies: BTreeMap::new(), facts: vec![] };
+        let mut job = Job { paths: paths.into(), asked, plain: Arc::default(), edit: Arc::default(), received, seq: 0, from, media: None, link: None, notes: vec![], shots: vec![], renders: vec![], handles: 8, picks: BTreeMap::new(), swaps: vec![], new_flags: vec![], movies: BTreeMap::new(), facts: vec![], color: Color::new()?, looks: Arc::default(), color_flags: vec![] };
         job.seq = job.main_sequences().first().copied().or(job.received.sequences.iter().position(|s| s.duration() > 0)).ok_or("this file has no picture edit in it")?;
         job.refresh()?;
         Ok(job)
@@ -152,6 +159,7 @@ impl Job {
         let Some((path, bars)) = movie else {
             self.movies.remove(&seq);
             self.facts[seq] = self.look(seq);
+            self.recolor();
             return Ok(());
         };
         let probe = media::probe(path)?;
@@ -167,6 +175,7 @@ impl Job {
             return self.refresh();
         }
         self.facts[seq] = self.look(seq);
+        self.recolor();
         Ok(())
     }
     /// Several movies at once: each goes to the sequence it is named after. Returns the ones that fit none.
@@ -304,6 +313,145 @@ impl Job {
             })
             .collect();
         self.new_flags = flags;
+        self.recolor();
+    }
+
+    /// Say which space files or whole folders are in; `None` goes back to what the files say.
+    pub fn set_space(&mut self, places: &[String], space: Option<&str>) -> Result<()> {
+        places.iter().try_for_each(|p| self.color.choose(p, space))?;
+        self.recolor();
+        Ok(())
+    }
+    /// Places that were given a space but hold no file in use.
+    pub fn unused_choices(&self) -> Vec<String> {
+        let files = self.color_files();
+        self.color.choices.keys().filter(|c| !files.iter().any(|f| color::inside(f.0, c))).cloned().collect()
+    }
+    /// The view everything is looked at and the reference movies are written through.
+    pub fn set_view(&mut self, view: &str) -> Result<()> {
+        self.color.set_view(view)?;
+        self.recolor();
+        Ok(())
+    }
+    /// The show's own OpenColorIO config; `None` for the built-in one. Returns choices it does not have.
+    pub fn set_config(&mut self, path: Option<&str>) -> Result<Vec<String>> {
+        let gone = self.color.set_config(path)?;
+        self.recolor();
+        Ok(gone)
+    }
+    /// Every file in use, once: path and what is known. Reference movies come last and are marked.
+    fn color_files(&self) -> Vec<(&str, &Probe, bool, Reading)> {
+        let mut seen = BTreeMap::new();
+        for e in [&self.edit, &self.plain] {
+            for l in e.media.iter().filter_map(|m| m.link.as_ref()) {
+                seen.entry(l.path.as_str()).or_insert(&l.probe);
+            }
+        }
+        let own = seen.iter().map(|(p, probe)| (*p, *probe, false, self.color.reading(p, probe, false)));
+        let movies = self.movies.values().filter(|m| !seen.contains_key(m.path.as_str())).map(|m| (m.path.as_str(), &m.probe, true, self.color.reading(&m.path, &m.probe, true)));
+        own.chain(movies).collect()
+    }
+    /// The conversions to one view, and what could not be converted.
+    fn looks(&self, view: &str) -> (Looks, Vec<(String, String)>) {
+        let (mut looks, mut bad) = (Looks::default(), Vec::new());
+        for (path, _, _, r) in self.color_files() {
+            match r.space.map_or(Ok(None), |s| self.color.library.chain(&s, view)) {
+                Ok(Some(c)) => { looks.0.insert(path.into(), c); }
+                Ok(None) => {}
+                Err(e) => bad.push((path.into(), e)),
+            }
+        }
+        (looks, bad)
+    }
+    /// Files one sequence shows, nests included.
+    fn shown_files(&self, seq: usize) -> Vec<&str> {
+        let (mut todo, mut done, mut out) = (vec![seq], vec![], Vec::new());
+        while let Some(i) = todo.pop().filter(|i| *i < self.edit.sequences.len()) {
+            if done.contains(&i) {
+                continue;
+            }
+            done.push(i);
+            for m in self.edit.sequences[i].clips().map(|(_, c)| &self.edit.media[c.media]) {
+                match (&m.kind, &m.link) {
+                    (MediaKind::Nested(n), _) => todo.push(*n),
+                    (_, Some(l)) => out.push(l.path.as_str()),
+                    _ => {}
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+    fn recolor(&mut self) {
+        let (looks, bad) = self.looks(&self.color.view);
+        let files = self.color_files();
+        let new: Vec<&str> = self.renders.iter().map(|r| r.path.as_str()).collect();
+        let flags = (0..self.edit.sequences.len()).map(|seq| {
+            let shown = self.shown_files(seq);
+            let mut out = Vec::new();
+            let mut say = |level, what: String, action: String| out.push(Flag { level, track: 0, frame: 0, clip: String::new(), what, action });
+            let mut unknown: BTreeMap<(&str, String), Vec<&str>> = BTreeMap::new();
+            let mut kinds: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+            for (path, _, _, r) in files.iter().filter(|f| shown.binary_search(&f.0).is_ok()) {
+                match &r.space {
+                    None => unknown.entry((path.rsplit_once(['/', '\\']).map_or("", |x| x.0), r.why.clone())).or_default().push(path),
+                    Some(s) if s != color::AS_IS => kinds.entry(color::kind(s)).or_default().push((path, s)),
+                    _ => {}
+                }
+            }
+            for ((folder, why), paths) in unknown {
+                // A plain movie that says nothing is usually fine; the others usually are not.
+                let odd = paths.iter().any(|p| files.iter().any(|f| f.0 == *p && f.3.hint.as_deref() != Some(color::AS_IS)));
+                let names = paths.iter().take(8).map(|p| file_name(p)).collect::<Vec<_>>().join("\n");
+                say(if odd { Level::Risky } else { Level::WillChange }, format!("Color unknown: {} file{} in {}, {why}", paths.len(), if paths.len() == 1 { "" } else { "s" }, file_name(folder)), format!("Shown as they are until you say what they are\n{names}{}", if paths.len() > 8 { "\n..." } else { "" }));
+            }
+            for (kind, list) in kinds {
+                let names = list.iter().take(8).map(|(p, s)| format!("{} in {s}", file_name(p))).collect::<Vec<_>>().join("\n");
+                let (n, one) = (list.len(), list.len() == 1);
+                let what = match kind { "graded" | "other" => format!("{n} file{} converted", if one { " is" } else { "s are" }), k => format!("{n} file{} {k}", if one { " is" } else { "s are" }) };
+                say(Level::WillChange, what, format!("Converted in the viewer and the reference movies. After Effects gets the files as they are: set their color there\n{names}{}", if n > 8 { "\n..." } else { "" }));
+            }
+            if let Some((path, _, _, r)) = self.movies.get(&seq).and_then(|m| files.iter().find(|f| f.0 == m.path)).filter(|f| f.3.space.is_none()) {
+                say(Level::WillChange, format!("Color unknown: the reference movie {}, {}", file_name(path), r.why), "Shown and copied as it is until you say what it is".into());
+            }
+            for (path, e) in bad.iter().filter(|b| shown.binary_search(&b.0.as_str()).is_ok()) {
+                say(Level::Risky, format!("{} cannot be converted", file_name(path)), e.clone());
+            }
+            let kinds = |look: bool| files.iter().filter(|f| new.contains(&f.0) && shown.binary_search(&f.0).is_ok() && f.3.space.as_deref().is_some_and(|s| color::graded(s) == look)).count();
+            let (done, open) = (kinds(true), kinds(false));
+            if done > 0 && open > 0 {
+                say(Level::WillChange, format!("New shots mix {done} graded and {open} ungraded"), "Check that no shot gets its look twice, or not at all".into());
+            }
+            out
+        }).collect();
+        (self.looks, self.color_flags) = (Arc::new(looks), flags);
+    }
+    /// Everything the checks say about a sequence, worst first.
+    fn flags(&self, seq: usize) -> Vec<&Flag> {
+        let mut all: Vec<&Flag> = self.facts[seq].flags.iter().chain(&self.color_flags[seq]).collect();
+        all.sort_by(|a, b| b.level.cmp(&a.level).then(a.frame.cmp(&b.frame)).then(a.track.cmp(&b.track)));
+        all
+    }
+    fn color_view(&self) -> ColorView {
+        let files: Vec<ColorFile> = self.color_files().into_iter().map(|(path, _, movie, r)| ColorFile {
+            folder: path.rsplit_once(['/', '\\']).map_or("", |x| x.0).into(),
+            name: file_name(path).into(),
+            path: path.into(),
+            by_hand: r.why.starts_with("your choice"),
+            space: r.space,
+            why: r.why,
+            hint: r.hint,
+            movie,
+        }).collect();
+        ColorView {
+            config: self.color.config.clone(),
+            view: self.color.view.clone(),
+            unknown: files.iter().filter(|f| f.space.is_none()).count(),
+            files,
+            spaces: self.color.library.spaces.clone(),
+            views: self.color.library.views.clone(),
+        }
     }
     fn look(&self, seq: usize) -> Facts {
         self.look_with(seq, self.new_flags[seq].clone())
@@ -333,6 +481,7 @@ impl Job {
         let movie = self.movies.get(&self.seq).map(|m| crate::screen::Movie { path: m.path.clone(), probe: m.probe.clone(), bars: m.bars, offset: self.offset(self.seq) });
         let mut s = Screen::new(self.edit.clone(), self.seq, movie);
         s.before = self.plain.clone();
+        s.looks = self.looks.clone();
         s
     }
     fn offset(&self, seq: usize) -> i64 {
@@ -394,9 +543,19 @@ impl Job {
                 let _ = writeln!(t, "  V{} {} {what}", r.track + 1, s.tc(c.cut));
             }
         }
-        let count = |l| facts.flags.iter().filter(|f| f.level == l).count();
+        let mut spaces: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let shown = self.shown_files(seq);
+        for (_, _, _, r) in self.color_files().into_iter().filter(|f| shown.binary_search(&f.0).is_ok()) {
+            *spaces.entry((r.space.unwrap_or("UNKNOWN".into()), r.why)).or_default() += 1;
+        }
+        if !spaces.is_empty() {
+            let _ = writeln!(t, "\nColor: seen through {}{}", self.color.view, self.color.config.as_ref().map(|c| format!(", config {}", file_name(c))).unwrap_or_default());
+            spaces.iter().for_each(|((s, why), n)| { let _ = writeln!(t, "  {n:>4}  {s} ({why})"); });
+        }
+        let flags = self.flags(seq);
+        let count = |l| flags.iter().filter(|f| f.level == l).count();
         let _ = writeln!(t, "\nCheck for After Effects: {} risky, {} will change", count(Level::Risky), count(Level::WillChange));
-        for f in &facts.flags {
+        for f in flags {
             let place = if f.track == 0 { "whole edit".into() } else { format!("V{} {} {}", f.track, s.tc(f.frame), f.clip) };
             let _ = writeln!(t, "  {}  {place}: {}. {}", if f.level == Level::Risky { "RISKY " } else { "change" }, f.what, f.action);
         }
@@ -511,8 +670,23 @@ impl Job {
         match picture {
             Some(p) => {
                 let _ = writeln!(t, "  reference movies made from {}", if matches!(p, render::Picture::Footage) { "the footage (no repositions, effects or sound)" } else { "the editor's movie" });
+                let (view, curve) = self.color.library.movie_view(&self.color.view).unwrap_or((&self.color.view, "bt709"));
+                let (looks, bad) = self.looks(view);
+                let theirs: Vec<&str> = match &p { render::Picture::Footage => self.shown_files(seq), _ => self.movies.get(&seq).map(|m| m.path.as_str()).into_iter().collect() };
+                // A movie of pictures left as they are keeps the ordinary label.
+                let converted = theirs.iter().any(|p| looks.get(p).is_some());
+                if converted {
+                    let _ = writeln!(t, "  their color: {view}{}", if view != self.color.view { ", because a Rec.709 movie cannot hold the view you look through" } else { "" });
+                    if self.color.library.movie_view(&self.color.view).is_none() {
+                        t.push_str("  WRONG LABEL: this config has only HDR or cinema views, and the movies are marked Rec.709\n");
+                    }
+                }
+                for (path, _, _, r) in self.color_files().iter().filter(|f| theirs.contains(&f.0) && f.3.space.is_none()) {
+                    let _ = writeln!(t, "  COLOR UNKNOWN, left as it is: {} ({})", file_name(path), r.why);
+                }
+                bad.iter().for_each(|(p, e)| { let _ = writeln!(t, "  NOT CONVERTED {}: {e}", file_name(p)); });
                 let (c, b) = (dir.join(format!("{title}_REF_clean.mp4")), dir.join(format!("{title}_REF_data.mp4")));
-                render::reference(clean, s, &p, &render::Outputs { clean: &c, burnin: &b, title }, tick)?;
+                render::reference(clean, s, &p, &render::Outputs { clean: &c, burnin: &b, title, looks: &looks, curve: if converted { curve } else { "bt709" } }, tick)?;
             }
             None => t.push_str("  no reference movie: give the footage or the editor's movie to get one\n"),
         }
@@ -581,7 +755,7 @@ impl Job {
                 items.push(Item { kind: "change", track: 0, frame: 0, tc: String::new(), clip: String::new(), what: n.clone(), action: String::new() });
             }
         }
-        for f in &facts.flags {
+        for f in self.flags(self.seq) {
             items.push(Item { kind: level(f.level), track: f.track, frame: f.frame, tc: if f.track > 0 { s.tc(f.frame) } else { String::new() }, clip: f.clip.clone(), what: f.what.clone(), action: f.action.clone() });
         }
         if let Some(r) = &facts.cuts {
@@ -629,7 +803,7 @@ impl Job {
                     nested: s.nested,
                     empty: s.duration() == 0,
                     length: timecode(s.duration(), s.rate, false),
-                    risky: f.flags.iter().filter(|f| f.level == Level::Risky).count(),
+                    risky: self.flags(i).iter().filter(|f| f.level == Level::Risky).count(),
                     missing: if self.link.is_some() { s.clips().filter(|(_, c)| missing(c)).count() } else { 0 },
                     reference: self.movies.contains_key(&i),
                     off: f.cuts.as_ref().map_or(0, |r| r.count(|c| *c != CutState::Ok)) + f.pictures.iter().filter(|p| p.1 < ALIKE).count(),
@@ -660,6 +834,7 @@ impl Job {
                 let ok = facts.cuts.as_ref().map_or(0, |r| r.count(|c| *c == CutState::Ok));
                 RefView { path: m.path.clone(), compared: facts.cuts.is_some(), ok, total: facts.cuts.as_ref().map_or(0, |r| r.cuts.len()), fps: m.probe.rate.map(fps).unwrap_or_default() }
             }),
+            color: self.color_view(),
             items,
             out: self.default_root().display().to_string(),
         }
@@ -702,6 +877,7 @@ pub struct View {
     pub media: Option<MediaView>,
     pub shots: Option<ShotsView>,
     pub reference: Option<RefView>,
+    pub color: ColorView,
     pub items: Vec<Item>,
     pub out: String,
 }
@@ -754,6 +930,30 @@ pub struct FileView {
     pub size: String,
     /// How many clips show it.
     pub used: usize,
+}
+/// What is known about the colour of every file, and what can be chosen.
+#[derive(Clone, Debug, Serialize)]
+pub struct ColorView {
+    /// The show's own config, if one is open.
+    pub config: Option<String>,
+    pub view: String,
+    /// Files whose space nobody knows.
+    pub unknown: usize,
+    pub files: Vec<ColorFile>,
+    pub spaces: Vec<Entry>,
+    pub views: Vec<Entry>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct ColorFile {
+    pub path: String,
+    pub folder: String,
+    pub name: String,
+    pub space: Option<String>,
+    pub why: String,
+    pub hint: Option<String>,
+    pub by_hand: bool,
+    /// A reference movie.
+    pub movie: bool,
 }
 /// One clip on the small timeline.
 #[derive(Clone, Debug, Serialize)]

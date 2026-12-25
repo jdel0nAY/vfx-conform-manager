@@ -9,7 +9,7 @@ const big = $("big"), b2 = big.getContext("2d"), LEFT = 34, RULER = 20, REF = 16
 const KINDS = { risky: "Risky", missing: "Missing", reference: "Reference", change: "Will change" };
 const base = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
 let v = null, filter = "", on = -1, busy = false, out = null, from = 0, span = 1, hover = null;
-let ticks = new Set(), now = 0, wide = false, mode = "edit", against = "ref", panel = "checks", rowsOn = new Set(), filesOn = new Set(), anchor = {}, wipe = .5, playing = 0, epoch = 0;
+let ticks = new Set(), now = 0, wide = false, mode = "edit", against = "ref", panel = "checks", rowsOn = new Set(), filesOn = new Set(), spacesOn = new Set(), every = false, chose = false, anchor = {}, wipe = .5, playing = 0, epoch = 0;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const colour = k => getComputedStyle(document.documentElement).getPropertyValue("--" + k).trim();
@@ -39,8 +39,8 @@ async function run(text, name, args, stoppable) {
 async function update(text, name, args, stoppable) {
   const r = await run(text, name, args, stoppable);
   if (r) { status(""); take(r); }
-  // A set of movies can fail on the last one; show what did arrive.
-  else if (name === "set_reference" && v) { const w = await call("view").catch(() => null); if (w) take(w); }
+  // A set of movies can fail on the last one, and a config can lack a choice; show what did arrive.
+  else if ((name === "set_reference" || name === "set_ocio") && v) { const w = await call("view").catch(() => null); if (w) take(w); }
 }
 function take(r) {
   const file = !v || v.path !== r.path, other = file || v.seq !== r.seq;
@@ -48,10 +48,10 @@ function take(r) {
   if (file) ticks = new Set(v.sequences.map((s, i) => i).filter(i => !v.sequences[i].nested && !v.sequences[i].empty));
   if (!ticks.size) ticks.add(v.seq);
   if (other) { stop(); rowsOn.clear(); }
-  filesOn.clear();
+  filesOn.clear(); spacesOn.clear(); chose = false; anchor = {};
   show(other);
 }
-const lock = () => { for (const id of ["open", "open0", "all", "media", "media-x", "shots", "shots-x", "keep", "auto", "again", "which", "ref", "ref-x", "ae", "prep", "setfps", "out"]) $(id).disabled = busy; document.querySelectorAll("#seqlist button,#seqlist input").forEach(b => b.disabled = busy || b.dataset.empty === "1"); document.querySelectorAll("#rows select").forEach(b => b.disabled = busy); if (!busy) counts(); canSwap(); };
+const lock = () => { for (const id of ["open", "open0", "all", "media", "media-x", "shots", "shots-x", "keep", "auto", "again", "which", "ref", "ref-x", "color", "look", "ocio", "ocio-x", "ae", "prep", "setfps", "out"]) $(id).disabled = busy; document.querySelectorAll("#seqlist button,#seqlist input").forEach(b => b.disabled = busy || b.dataset.empty === "1"); document.querySelectorAll("#rows select").forEach(b => b.disabled = busy); if (!busy) counts(); canSwap(); canSay(); };
 function progress(done, total) {
   if (!busy) return;
   $("status").lastElementChild.style.width = total > 0 ? Math.min(100, done / total * 100) + "%" : "0";
@@ -69,13 +69,15 @@ function show(fresh) {
   source("media", v.media && base(v.media.path), v.media?.path, "Offline. Choose a folder", v.media && `${v.media.linked} of ${v.media.total} linked`, v.media?.linked === v.media?.total);
   const n = v.shots;
   source("shots", n && n.folders.map(base).join(", "), n?.folders.join("\n"), "VFX, comps or graded shots", n && `${n.replaced} of ${n.rows.length} replaced`, n && !n.rows.some(r => r.state === "unclear" || r.state === "check"));
-  if (!n) { panel = "checks"; if (against === "orig") against = "ref"; }
+  if (!n) { if (panel === "remap") panel = "checks"; if (against === "orig") against = "ref"; }
   const r = v.reference;
   source("ref", r && base(r.path), r?.path, "Choose the editor's movie", r && (r.compared ? `${r.ok} of ${r.total} cuts match` : `runs at ${r.fps}`), r?.compared && r.ok === r.total);
+  const c = v.color;
+  source("color", brief(c.view), c.view, "", c.unknown ? `${c.unknown} unknown` : c.files.length ? "none unknown" : "", !c.unknown);
   $("out").textContent = "\u200e" + (out || v.out); $("out").title = out || v.out;
   if (!can(mode)) mode = "edit";
   thumbs.clear(); wanted.length = 0;
-  list(); remap(); draw(); readout(); modes(); look();
+  list(); remap(); colors(); draw(); readout(); modes(); look();
 }
 function sequences() {
   const many = v.sequences.filter(s => !s.empty).length > 1;
@@ -388,12 +390,12 @@ const WHICH = { all: ["All", () => true], new: ["Replaced", r => r.file != null]
 function tab(p) {
   panel = p;
   if (p === "remap") { if (can("orig")) against = "orig"; if (!wide) $("wide").click(); }
-  remap(); modes(); if (mode === "split" || mode === "diff") look();
+  remap(); colors(); modes(); if (mode === "split" || mode === "diff") look();
 }
 function remap(reveal) {
   const s = v?.shots, open = !!s && panel === "remap";
-  $("tabs").hidden = !s; $("remap").hidden = !open; $("checks").hidden = open; app.classList.toggle("remap", open);
-  $("t-checks").setAttribute("aria-pressed", !open); $("t-remap").setAttribute("aria-pressed", open);
+  $("tabs").hidden = !v; $("t-remap").hidden = !s; $("remap").hidden = !open; $("checks").hidden = panel !== "checks"; app.classList.toggle("remap", open);
+  $("t-checks").setAttribute("aria-pressed", panel === "checks"); $("t-remap").setAttribute("aria-pressed", open);
   if (!s) return;
   const odd = s.rows.filter(WHICH.look[1]).length;
   $("t-remap").textContent = odd ? `Remap, ${odd} to check` : "Remap";
@@ -438,7 +440,7 @@ function item(set, i, cls, shown, side) {
     if (e.shiftKey && shown.includes(anchor[side])) { const [a, b] = [shown.indexOf(anchor[side]), shown.indexOf(i)].sort((x, y) => x - y); set.clear(); shown.slice(a, b + 1).forEach(n => set.add(n)); }
     else { if (e.ctrlKey || e.metaKey) set.has(i) ? set.delete(i) : set.add(i); else { set.clear(); set.add(i); } anchor[side] = i; }
     if (side === "rows" && set.has(i)) { const r = v.shots.rows[i]; hover = v.tracks[r.track][r.clip]; stop(); go(r.cut); }
-    remap(side === "rows"); $(side).querySelector(`[data-i="${i}"]`)?.focus();
+    side === "spaces" ? colors() : remap(side === "rows"); $(side).querySelector(`[data-i="${i}"]`)?.focus();
   };
   li.onclick = e => { if (e.detail < 2) choose(e); };
   li.onkeydown = e => {
@@ -459,11 +461,58 @@ const picked = () => [...rowsOn].sort((a, b) => a - b).map(i => v.shots.rows[i])
 const swap = () => { canSwap(); if (!$("swap").disabled) send(picked(), [...$("files").querySelectorAll(".on")].map(l => v.shots.files[l.dataset.i].path)); };
 const setShots = folders => update("Reading the new shots", "set_shots", { paths: folders, handles: +$("handles").value || 0 }, true);
 const addShots = async p => { p = await some(p, "folder"); if (!p.length) return; const had = v.shots; await setShots([...new Set([...(had?.folders || []), ...p])]); if (!had && v.shots) tab("remap"); };
-$("t-checks").onclick = () => tab("checks"); $("t-remap").onclick = () => tab("remap");
+$("t-checks").onclick = () => tab("checks"); $("t-remap").onclick = () => tab("remap"); $("t-colors").onclick = $("color").onclick = () => tab("colors");
 $("which").onchange = () => { rowsOn.clear(); remap(); }; $("find").oninput = () => remap();
 $("swap").onclick = swap; $("keep").onclick = () => send(picked(), [], true); $("auto").onclick = () => send(picked(), []);
 $("again").onclick = () => setShots(v.shots.folders);
 $("shots").onclick = () => addShots(); $("shots-x").onclick = () => setShots([]);
+
+// ---- color ----
+// "Display | View" the short way round: what it looks like, then where.
+const brief = id => id.includes(" | ") ? `${id.split(" | ")[1].replace("ACES 2.0 - SDR 100 nits (Rec.709)", "ACES 2.0 SDR").replace("ACES 1.0 - SDR Video", "ACES 1.0 SDR")}, ${id.split(" | ")[0].replace(" - Display", "")}` : id;
+function menu(id, entries, value) {
+  const groups = new Map(), before = $(id).value;
+  entries.filter(e => every || e.short || e.id === value).forEach(e => { if (!groups.has(e.group)) { const g = el("optgroup"); g.label = e.group; groups.set(e.group, g); } const o = el("option", "", e.id); o.value = e.id; groups.get(e.group).append(o); });
+  $(id).replaceChildren(...groups.values()); $(id).value = value ?? before; if ($(id).selectedIndex < 0) $(id).selectedIndex = 0;
+}
+// One row per folder, its files under it; what nobody knows comes first.
+function places() {
+  const dirs = new Map(); v.color.files.forEach(f => { if (!dirs.has(f.folder)) dirs.set(f.folder, []); dirs.get(f.folder).push(f); });
+  const ask = f => !f.space;
+  return [...dirs].sort(([, a], [, b]) => b.some(ask) - a.some(ask)).flatMap(([folder, files]) => [{ dir: true, path: folder, files }, ...files.sort((a, b) => ask(b) - ask(a))]);
+}
+function colors() {
+  const open = !!v && panel === "colors"; $("colors").hidden = !open; $("t-colors").setAttribute("aria-pressed", open); if (!v) return;
+  $("t-colors").textContent = v.color.unknown ? `Color, ${v.color.unknown} unknown` : "Color";
+  if (!open) return;
+  const c = v.color, rows = places(), top = $("spaces").scrollTop;
+  menu("look", c.views, c.view); $("look").title = c.view;
+  $("ocio").textContent = c.config ? base(c.config) : "Built-in ACES"; $("ocio").title = c.config || "ACES 2.0 and ACES 1.3. Click to use the show's own OpenColorIO config"; $("ocio-x").hidden = !c.config;
+  $("spaces").replaceChildren(...rows.map((r, i) => {
+    const files = r.files || [r], ask = files.some(f => !f.space), li = item(spacesOn, i, (r.dir ? "dir" : "") + (ask ? " ask" : ""), rows.map((_, n) => n), "spaces");
+    if (r.dir) li.append(el("b", "", base(r.path) || "Files"), el("span", "", `${files.length} file${files.length === 1 ? "" : "s"}`));
+    else li.append(el("b", "", r.name), el("span", "", [r.movie && "reference", !r.space && "unknown"].filter(Boolean).join(", ")), el("div", "", r.space ? `${r.space}, ${r.why}` : `Shown as it is: ${r.why}`));
+    li.title = r.path; return li;
+  }));
+  if (!rows.length) $("spaces").append(el("li", "none", "Add the footage to see what color each file is in."));
+  $("spaces").scrollTop = top;
+  // Offer what the picked files hint at, or have now.
+  const one = [...new Set(pickedPlaces().flatMap(r => r.files || [r]).map(f => f.space || f.hint))];
+  menu("space", c.spaces, chose ? $("space").value : one.length === 1 && one[0] || undefined); canSay();
+}
+const pickedPlaces = () => { const rows = v ? places() : []; return [...spacesOn].map(i => rows[i]).filter(Boolean); };
+function canSay() {
+  const n = v ? pickedPlaces() : [];
+  $("say").disabled = $("space").disabled = busy || !n.length; $("say").title = n.length ? "" : "Pick files or a folder first";
+  $("unsay").disabled = busy || !n.some(r => (r.files || [r]).some(f => f.by_hand));
+}
+const say = space => update("Setting the color", "set_space", { places: pickedPlaces().map(r => r.path), space });
+const setOcio = async p => { p = await some(p, "ocio"); if (p.length) await update("Reading the config", "set_ocio", { path: p[0] }); };
+$("space").onchange = () => chose = true;
+$("every").onchange = e => { every = e.target.checked; colors(); };
+$("look").onchange = e => update("Changing the view", "set_look", { view: e.target.value });
+$("say").onclick = () => say($("space").value); $("unsay").onclick = () => say(null);
+$("ocio").onclick = () => setOcio(); $("ocio-x").onclick = () => update("Back to the built-in config", "set_ocio", { path: null });
 
 // ---- buttons ----
 const some = async (p, what) => p ? [p].flat() : await call("pick", { what });

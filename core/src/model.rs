@@ -219,6 +219,20 @@ pub struct Probe {
     pub alpha: bool,
     /// Untagged HD, to be read as Rec. 709.
     pub assume_709: bool,
+    /// YUV that does not say its matrix, at any size.
+    pub no_matrix: bool,
+    /// Pixel format, as ffmpeg calls it.
+    pub pix: String,
+    pub color: ColorTags,
+}
+
+/// What a file says about its colour, unchanged; empty when it says nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ColorTags {
+    pub transfer: String,
+    pub primaries: String,
+    /// The camera's own notes, by name in lower case.
+    pub camera: Vec<(String, String)>,
 }
 
 /// Frames per second as timecode counts them (24 for 23.976).
