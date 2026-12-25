@@ -20,6 +20,16 @@ cp "$W/truth.edl" "$W/second.edl"; cp "$P/truth_v001_REF_clean.mp4" "$W/truth_re
 "$VCM" ae "$W/truth.edl" "$W/second.edl" --media "$W/media" --ref "$W/second_ref.mp4" --ref "$W/truth_ref.mp4" --out "$W/ae4" > "$W/ae4.log"
 [ "$(grep -c "5 of 5 cuts on the frame" "$W/ae4.log")" = 2 ]
 node tests/ae_stand_in.js "$W"/ae4/AfterEffects/v001/*_build.jsx 2
+# An edit that only exists in After Effects: saved with export_edit.jsx, every frame the same after the trip.
+node tests/ae_export.js save "$W"/ae1/AfterEffects/v001/*_build.jsx "$W/from_ae.xml" > /dev/null
+"$VCM" prep "$W/from_ae.xml" --media "$W/media" --out "$W/back" > /dev/null
+python3 tests/check_movie.py "$W"/back/Prep/v001/*_REF_clean.mp4
+node tests/ae_export.js save tests/ae_edit.jsx "$W/ae_edit.xml" "$W/media" > /dev/null
+"$VCM" ae "$W/ae_edit.xml" --media "$W/media" --out "$W/ae5" > /dev/null
+node tests/ae_export.js same "$W/media" "$W"/ae5/AfterEffects/v001/*_build.jsx
+node tests/ae_export.js save tests/ae_odd.jsx "$W/odd.xml" "$W/media" | grep -q "speed ramp"
+"$VCM" check "$W/odd.xml" --media "$W/media" > "$W/odd.log"
+for t in "Ramp: Speed ramp" 'Effect "Curves"' 'Effect "3D layer"' "width and height" "Blending mode" "Lost shot"; do grep -q "$t" "$W/odd.log" || { echo "not reported: $t"; exit 1; }; done
 # New shots over the plates: the right file, the right version, the right frames.
 python3 tests/make_renders.py "$W/new"
 "$VCM" prep "$W/truth.edl" --media "$W/media" --shots "$W/new/comp" --shots "$W/new/grade" --fps 24 --size 640x360 --out "$W/swap" > "$W/swap.log"

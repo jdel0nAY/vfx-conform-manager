@@ -21,7 +21,10 @@ pub fn read_edit(path: &Path, opts: &ReadOptions) -> Result<Edit> {
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|s| s.to_string_lossy().to_lowercase());
     match ext.as_deref() {
-        Some("prproj" | "aep" | "avb" | "drp") => {
+        Some("aep") => {
+            return Err("After Effects projects are not read directly; run export_edit.jsx in After Effects on the comp with the edit, and open the XML it saves".into());
+        }
+        Some("prproj" | "avb" | "drp") => {
             return Err("project files are not read yet; export an XML, AAF or EDL from the app".into());
         }
         _ => {}

@@ -9,54 +9,74 @@ class Prop {
   setSpatialContinuousAtKey(i) { this.keys[i - 1].cont = false; }
   setSpatialTangentsAtKey(i, a, b) { if (a.length !== 3 || b.length !== 3) throw Error("position tangents have three numbers"); }
   get numKeys() { return this.keys.length; }
-  setValue(v) { if (this.keys.length) throw Error("setValue on an animated property"); this.value = v; }
-  setValueAtTime(t, v) { const k = this.keys.find(k => Math.abs(k.t - t) < 1e-6); if (k) k.v = v; else { this.keys.push({ t, v, type: "linear" }); this.keys.sort((a, b) => a.t - b.t); } }
+  setValue(v) { change(); if (this.keys.length) throw Error("setValue on an animated property"); this.value = v; }
+  setValueAtTime(t, v) { change(); const k = this.keys.find(k => Math.abs(k.t - t) < 1e-6); if (k) k.v = v; else { this.keys.push({ t, v, type: "linear" }); this.keys.sort((a, b) => a.t - b.t); } }
   keyTime(i) { return this.keys[i - 1].t; }
+  get isTimeVarying() { return this.keys.length > 0; }
+  valueAtTime(t, before) { if (typeof before !== "boolean") throw Error("valueAtTime wants two values"); return this.at(t); }
+  get dimensionsSeparated() { return false; }
   removeKey(i) { this.keys.splice(i - 1, 1); }
   setInterpolationTypeAtKey(i, t) { if (!this.keys[i - 1]) throw Error("no key " + i); this.keys[i - 1].type = t; }
   at(t) {
     const k = this.keys; if (!k.length) return this.value;
     if (t <= k[0].t) return k[0].v; if (t >= k[k.length - 1].t) return k[k.length - 1].v;
     const i = k.findIndex(x => x.t > t), a = k[i - 1], b = k[i]; if (a.type === "hold") return a.v;
-    const u = (t - a.t) / (b.t - a.t), mix = (x, y) => x + (y - x) * u;
+    let u = (t - a.t) / (b.t - a.t); if (a.type === "bezier") u = u * u * (3 - 2 * u); const mix = (x, y) => x + (y - x) * u;
     return Array.isArray(a.v) ? a.v.map((x, n) => mix(x, b.v[n])) : mix(a.v, b.v);
   }
 }
-const strict = (o, what) => new Proxy(o, { get(t, k) { if (typeof k === "string" && !(k in t)) throw Error(`After Effects ${what} has no "${k}"`); return t[k]; } });
+class CompItem {} class FootageItem {} class FileSource {} class SolidSource {}
+const like = (Class, o) => Object.setPrototypeOf(o, Class.prototype);
+const group = list => ({ get numProperties() { return list.length; }, property: i => list[i - 1], addProperty(n) { list.push({ name: n, enabled: true }); } });
+let locked = false; // when set, any change to the project is an error
+const change = () => { if (locked) throw Error("the script changed the project"); return true; };
+const strict = (o, what, at) => new Proxy(o, { set(t, k, v) { change(); t[k] = v; return true; }, get(t, k) { if (at && /^\d+$/.test(String(k))) return at(+k); if (typeof k === "string" && !(k in t)) throw Error(`After Effects ${what} has no "${k}"`); return t[k]; } });
 
-function run(file, exists = () => true, probe = () => ({ width: 640, height: 360, fps: 24, duration: 12.5 })) {
+function run(file, exists = () => true, probe = () => ({ width: 640, height: 360, fps: 24, duration: 12.5 }), values = {}) {
   const log = { alerts: [], undo: 0, items: [], open: null };
-  const item = (o) => { const i = strict({ comment: "", parentFolder: null, solid: null, still: false, ...o }, o.type); log.items.push(i); return i; };
+  const item = (o) => {
+    change();
+    Object.assign(o, { comment: "", parentFolder: null, id: log.items.length + 1 }); for (const k of ["solid", "still"]) if (!(k in o)) o[k] = null;
+    if (o.type === "comp") like(CompItem, o);
+    if (o.type === "footage") { like(FootageItem, o); o.footageMissing = !!o.placeholder; Object.defineProperty(o, "frameRate", { get: () => o.still ? 0 : o.fps }); o.mainSource = strict(like(o.placeholder ? class {} : FileSource, { conformFrameRate: 0, nativeFrameRate: o.fps, isStill: !!o.still, missingFootagePath: "", file: o.path && { fsName: o.path } }), "source"); }
+    const i = strict(o, o.type); log.items.push(i); return i; };
   const layerOf = (src, comp) => {
     const tr = { "ADBE Anchor Point": new Prop([src.width / 2, src.height / 2], true), "ADBE Position": new Prop([comp.width / 2, comp.height / 2], true), "ADBE Scale": new Prop([100, 100]), "ADBE Rotate Z": new Prop(0), "ADBE Opacity": new Prop(100) };
-    const marker = new Prop(null), map = new Prop(0); let remap = false, start = 0, inP = 0, outP = src.duration;
-    const l = { name: src.name, comment: "", source: src, width: src.width, height: src.height, enabled: true, guideLayer: false, locked: false, audioEnabled: true, hasAudio: false, canSetTimeRemapEnabled: !src.solid && !src.still,
+    const marker = new Prop(null), map = new Prop(0), effects = group([]), masks = group([]); let stretch = 100, remap = false, start = 0, inP = 0, outP = src.duration;
+    const l = { matchName: "ADBE AV Layer", parent: null, nullLayer: false, adjustmentLayer: false, threeDLayer: false, hasTrackMatte: false, solo: false, hasVideo: true, blendingMode: "NORMAL",
+      get stretch() { return stretch; }, set stretch(v) { stretch = v; inP = start; outP = start + src.duration * v / 100; },
+      name: src.name, comment: "", source: src, width: src.width, height: src.height, enabled: true, guideLayer: false, locked: false, audioEnabled: true, hasAudio: false, canSetTimeRemapEnabled: !src.solid && !src.still,
       get timeRemapEnabled() { return remap; },
       set timeRemapEnabled(v) { remap = v; map.keys = [{ t: start, v: 0, type: "linear" }, { t: start + src.duration, v: src.duration, type: "linear" }]; },
       get startTime() { return start; }, set startTime(v) { inP += v - start; outP += v - start; map.keys.forEach(k => k.t += v - start); start = v; },
       get inPoint() { return inP; }, set inPoint(v) { inP = v; }, get outPoint() { return outP; },
-      set outPoint(v) { outP = remap || src.solid || src.still ? v : Math.min(v, start + src.duration); },
-      property(n) { if (n === "ADBE Transform Group") return strict({ property: k => { if (!tr[k]) throw Error("no property " + k); return tr[k]; } }, "group"); if (n === "ADBE Marker") return marker; if (n === "ADBE Time Remapping" && remap) return map; throw Error("no property " + n); },
+      set outPoint(v) { outP = remap || src.solid || src.still ? v : Math.min(v, Math.max(start, start + src.duration * stretch / 100)); },
+      property(n) { if (n === "ADBE Effect Parade") return effects; if (n === "ADBE Mask Parade") return masks; if (n === "ADBE Transform Group") return strict({ property: k => { if (!tr[k]) throw Error("no property " + k); return tr[k]; } }, "group"); if (n === "ADBE Marker") return marker; if (n === "ADBE Time Remapping" && remap) return map; throw Error("no property " + n); },
       transform: tr, marker,
-      sourceTime(t) { return remap ? map.at(t) : src.still ? 0 : t - start; } };
-    comp.stack.unshift(l); return strict(l, "layer");
+      sourceTime(t) { return remap ? map.at(t) : src.still ? 0 : (t - start) * 100 / stretch - (stretch < 0 ? 2e-5 : 0); } };
+    const s = strict(l, "layer"); comp.stack.unshift(s); return s;
   };
   const comp = (name, width, height, par, duration, fps) => {
     if (!(duration > 0 && duration <= 10800) || !(fps >= 1 && fps <= 999)) throw Error("bad comp settings");
-    const c = { type: "comp", name, width, height, duration, fps, stack: [], displayStartTime: 0, openInViewer() { log.open = this; } };
-    c.layers = strict({ add: s => layerOf(s, c), addSolid: (color, n, w, h, p, d) => layerOf({ name: n, width: w, height: h, duration: d, solid: color }, c) }, "layers");
+    const c = { type: "comp", name, width, height, duration, fps, stack: [], displayStartTime: 0, get frameRate() { return fps; }, get numLayers() { return this.stack.length; }, layer(i) { return this.stack[i - 1]; }, openInViewer() { log.open = this; } };
+    c.layers = strict({ add: s => layerOf(s, c), addSolid: (color, n, w, h, p, d) => layerOf(like(FootageItem, { id: 1000 + c.stack.length, name: n, width: w, height: h, duration: d, frameRate: 0, footageMissing: false, solid: color, mainSource: like(SolidSource, { color, isStill: true }) }), c),
+      addNull: d => { const l = layerOf({ name: "Null", width: 100, height: 100, duration: d, solid: [1, 1, 1] }, c); l.nullLayer = true; return l; } }, "layers");
     return item(c);
   };
-  const project = strict({ items: strict({ addFolder: name => item({ type: "folder", name }), addComp: comp }, "items"),
+  const project = strict({ selection: [], get activeItem() { return log.open; }, items: strict({ get length() { return log.items.length; }, addFolder: name => item({ type: "folder", name }), addComp: comp }, "items", i => log.items[i - 1]),
     importPlaceholder(name, width, height, fps, duration) { if (width < 4 || height < 4 || fps < 1 || fps > 99 || !(duration > 0 && duration <= 10800)) throw Error(`bad placeholder ${width}x${height} ${fps} ${duration}`); return item({ type: "footage", name, width, height, fps, duration, placeholder: true }); },
-    importFile(o) { const p = probe(o.file.path); return item({ type: "footage", name: o.file.path.split("/").pop(), path: o.file.path, ...p, sequence: !!o.sequence, mainSource: { conformFrameRate: 0 } }); } }, "project");
+    importFile(o) { const p = probe(o.file.path); return item({ type: "footage", name: o.file.path.split("/").pop(), path: o.file.path, ...p, sequence: !!o.sequence }); } }, "project");
   const world = { app: strict({ project, newProject() {}, beginUndoGroup() { log.undo++; }, endUndoGroup() { log.undo += 100; } }, "app"),
     File: function (p) { this.path = p; this.exists = exists(p); }, ImportOptions: function (f) { this.file = f; this.canImportAs = () => true; }, ImportAsType: { FOOTAGE: 1 },
-    KeyframeInterpolationType: { HOLD: "hold", LINEAR: "linear" }, MarkerValue: function (t) { this.comment = t; }, alert: t => log.alerts.push(t) };
-  vm.runInNewContext(fs.readFileSync(file, "utf8"), world);
+    KeyframeInterpolationType: { HOLD: "hold", LINEAR: "linear", BEZIER: "bezier" }, CompItem, FootageItem, FileSource, SolidSource,
+    BlendingMode: strict(Object.fromEntries("NORMAL DARKEN MULTIPLY LIGHTEN SCREEN ADD OVERLAY SOFT_LIGHT HARD_LIGHT DIFFERENCE SUBTRACT".split(" ").map(n => [n, n])), "BlendingMode"), MarkerValue: function (t) { this.comment = t; }, alert: t => log.alerts.push(t) };
+  world.File.prototype = { get fsName() { return this.path; }, open(m) { this.text = ""; return m === "w"; }, write(t) { this.text += t; return true; }, close() { fs.writeFileSync(this.path, this.text); } };
+  // Another script in the same project, with values it can see.
+  log.read = (script, values) => { Object.assign(world, values); locked = true; try { vm.runInContext(fs.readFileSync(script, "utf8"), world); } finally { locked = false; } };
+  Object.assign(world, values); vm.createContext(world); vm.runInContext(fs.readFileSync(file, "utf8"), world);
   log.show = (c, f) => {
     const t = (f + 1e-7) / c.fps;
-    for (const l of c.stack) if (l.enabled && !l.guideLayer && t >= l.inPoint - 1e-9 && t < l.outPoint - 1e-9) {
+    for (const l of c.stack) if (l.enabled && !l.guideLayer && !l.nullLayer && t >= Math.min(l.inPoint, l.outPoint) - 1e-9 && t < Math.max(l.inPoint, l.outPoint) - 1e-9) {
       if (l.source.type === "comp") { const r = log.show(l.source, Math.floor(l.sourceTime(t) * c.fps + 1e-3)); if (r) return r; continue; }
       return { name: l.source.name, frame: Math.floor(l.sourceTime(t) * l.source.fps + 1e-4), opacity: l.transform["ADBE Opacity"].at(t) };
     }

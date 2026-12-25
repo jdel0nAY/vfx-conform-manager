@@ -38,6 +38,11 @@ Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and Op
 
 **ae** writes a script to run in After Effects. It adds one folder to the open project, in one undo step.
 
+## An edit that only exists in After Effects
+Select its comp in the Project panel, then File > Scripts > Run Script File, and pick `adapters/aftereffects/export_edit.jsx`. It saves the cut as Final Cut XML, which opens here. The project is only read, not changed.
+
+Cuts, layer order, stretch, freezes, reverse, moves (with parents and expressions), opacity, pre-comps and file paths come through.
+
 ## Build
 ```
 cargo build --release                                              the command line, vcm
@@ -53,7 +58,7 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 - The viewer does no colour management: linear EXR looks dark there, and is left to After Effects.
 - New shots are found for a list with its own shot names, or by the original's file name. A folder name alone (`SH010/comp.0001.exr`) is not used; map those by hand.
 - Source files stay as they are; colour is not converted. Log footage looks like log.
-- `.prproj` and `.aep` files are not read yet.
+- `.prproj` files are not read yet, and `.aep` files only through the export script. From an After Effects edit, speed ramps come through as a constant speed; text, shapes, effects, masks, mattes and 3D are named on the shot and left out; sound is not carried.
 
 `core/` has the logic, `adapters/` the scripts that run inside other apps, `cli/` the command, `app/` the window. Built on [craft-libs](https://github.com/storytold/craft-libs) (MIT or Apache 2.0), pinned to one commit. Sample edits in `core/tests/fixtures/otio` come from the OpenTimelineIO project (Apache 2.0). See `VERIFY.md` and `docs/`.
 

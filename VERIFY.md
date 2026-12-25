@@ -19,7 +19,8 @@ Write down the After Effects version first.
 9. Run an edit with a clip that has three or more position keys: the motion path is straight between keys (After Effects can curve them by itself; the script switches that off).
 10. Build two sequences in one script: two comps in one folder, each with its own reference layer, footage imported once.
 11. Put a folder of renders over the edit, one as EXR with handles and a timecode: the comp shows the right frames, and the layer keeps its cut and its move.
-12. After all of that passes: the same on a real edit with its reference movie. Keep its files and pictures out of this repository.
+12. An After Effects edit and back. In a new project run `tests/ae_edit.jsx` (pick the media folder), then `adapters/aftereffects/export_edit.jsx`. `vcm ae` on that XML gives a second comp: render both comps to movies and compare. Every frame number is the same. Look hardest at "Backwards" (comp frames 96 and 143): which source frame a reversed layer starts on is an assumption until this has been run.
+13. After all of that passes: the same on a real edit with its reference movie. Keep its files and pictures out of this repository.
 Evidence: the check output, one screenshot of the timeline, the version number.
 
 ## Not covered yet
