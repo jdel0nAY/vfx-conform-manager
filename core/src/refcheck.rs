@@ -136,7 +136,14 @@ pub fn compare(edit: &Edit, seq: &Sequence, frames: &[Vec<u8>], hint: Option<i64
     if all(offset) < all(hint) + 2.max(cuts.len() / 5) {
         offset = hint;
     }
-    let at = |f: i64| seen(f, offset);
+    // With a clear jump right beside the cut, what changes at `f` is the cut only if it stands out from
+    // the rest: a flash can follow a cut, and fast action can follow a cut that is a frame off.
+    let step = |i: i64| usize::try_from(i).ok().filter(|i| *i > 0 && *i < frames.len()).map_or(0.0, |i| difference(&frames[i - 1], &frames[i]));
+    let action = |f: i64| {
+        let beside = movie.iter().map(|m| m - offset).find(|m| *m != f && (m - f).abs() <= 2 && !edge(*m) && !cuts.iter().any(|c| c.0 == *m));
+        beside.is_some_and(|m| (f - 4..f + 5).filter(|i| *i != f && *i != m).any(|i| step(f + offset) <= 2.0 * step(i + offset)))
+    };
+    let at = |f: i64| movie.binary_search(&(f + offset)).is_ok() || (changes_at(frames, f + offset) && !action(f));
     let exact: Vec<i64> = cuts.iter().map(|c| c.0).filter(|f| at(*f)).collect();
     let mut taken = exact.clone();
     let checks = cuts

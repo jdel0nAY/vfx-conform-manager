@@ -365,3 +365,21 @@ fn the_movie_check_sees_the_cuts_under_see_through_layers() {
     assert_eq!(r.cuts.iter().map(|c| (c.frame, c.state.clone())).collect::<Vec<_>>(), [20, 65, 80].map(|f| (f, refcheck::CutState::Ok)));
     assert_eq!((r.layers, r.extra), (vec![40], vec![50]));
 }
+
+/// The movie cuts one frame early and the new shot moves fast: the movement must not pass as the cut.
+#[test]
+fn fast_action_on_the_cut_does_not_hide_a_cut_that_is_one_frame_off() {
+    let e = edit(vec![seq("s", vec![vec![clip(0, 0, 20, 0), clip(1, 20, 40, 0)]])], vec![media("a", false), media("b", false)]);
+    let picture = |n: u32, size: u32| -> Vec<u8> { (0..64 * 36u32).map(|i| (((i * (n * 37 + 11) + n * 91) % 251) / size) as u8).collect() };
+    let compare = |m: Vec<Vec<u8>>| {
+        let r = refcheck::compare(&e, &e.sequences[0], &m, None);
+        (r.cuts[0].state.clone(), r.extra)
+    };
+    // Every frame of the new shot is another faint picture.
+    let action = |cut: u32| (0..40).map(|f| if f < cut { picture(0, 1) } else { picture(f, 8) }).collect();
+    assert_eq!(compare(action(19)), (refcheck::CutState::Off(-1), vec![]));
+    assert_eq!(compare(action(20)), (refcheck::CutState::Ok, vec![]));
+    // The cut is right, and a brighter jump follows it inside the new shot.
+    let flash = (0..40).map(|f| if f < 20 { picture(0, 8) } else if f < 21 { picture(1, 8) } else { picture(2, 1) }).collect();
+    assert_eq!(compare(flash), (refcheck::CutState::Ok, vec![21]));
+}
