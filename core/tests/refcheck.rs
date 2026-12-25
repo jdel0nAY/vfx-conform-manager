@@ -10,7 +10,7 @@ fn sol_levante_animatic() {
     let p = media::probe(&format!("{dir}/anim.mov")).unwrap();
     println!("{} clips {} frames {:?} start {} | movie {p:?} | {:?}", s.clips().count(), s.duration(), s.rate, s.tc(0), e.notes);
     let t = std::time::Instant::now();
-    let th = refcheck::thumbnails(&format!("{dir}/anim.mov"), p.rate.unwrap(), Default::default()).unwrap();
+    let th = refcheck::thumbnails(&format!("{dir}/anim.mov"), p.rate.unwrap(), Default::default(), 0, &|_, _| true).unwrap();
     let r = refcheck::compare(s, &th, None);
     println!("{:?} offset {} ok {} off {} notseen {} extra {:?}", t.elapsed(), r.offset, r.count(|s| *s == refcheck::CutState::Ok), r.count(|s| matches!(s, refcheck::CutState::Off(_))), r.count(|s| *s == refcheck::CutState::NotSeen), r.extra);
     for c in r.cuts.iter().filter(|c| c.state != refcheck::CutState::Ok) { println!("{c:?}"); }

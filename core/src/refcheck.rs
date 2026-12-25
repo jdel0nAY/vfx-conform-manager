@@ -47,13 +47,16 @@ impl RefReport {
 }
 
 /// Small grey pictures of the whole movie.
-pub fn thumbnails(path: &str, rate: FrameRate, bars: Bars) -> Result<Vec<Vec<u8>>> {
+pub fn thumbnails(path: &str, rate: FrameRate, bars: Bars, total: i64, tick: crate::job::Progress) -> Result<Vec<Vec<u8>>> {
     let crop = if bars == Bars::default() { String::new() } else { format!("crop=iw:ih-{}:0:{},", bars.top + bars.bottom, bars.top) };
     let mut r = Frames::open(path, false, rate, 0, &format!("{crop}scale={W}:{H}:flags=area,format=gray"), "gray", W * H)?;
     let mut out = Vec::new();
     let mut buf = Vec::new();
     while r.next(&mut buf) {
         out.push(buf.clone());
+        if out.len() % 24 == 0 && !tick(out.len() as i64, total) {
+            return Err(crate::job::STOPPED.into());
+        }
     }
     if out.is_empty() { Err(format!("no picture could be read from {path}")) } else { Ok(out) }
 }
@@ -164,14 +167,18 @@ pub fn likeness(a: &[u8], b: &[u8]) -> f64 {
 /// Whether each linked shot shows the same picture as the movie, looked at in the middle of the shot.
 /// Reframed, graded or temp-comped shots can fail this and still be right.
 pub fn pictures(edit: &Edit, seq: &Sequence, frames: &[Vec<u8>], offset: i64) -> Vec<(Clip, f64)> {
-    let shots: Vec<&Clip> = seq.tracks.iter().filter(|t| t.enabled).flat_map(|t| &t.clips).filter(|c| c.enabled && edit.media[c.media].link.is_some()).collect();
+    let middle = |c: &Clip| (c.rec_in + c.fade_in + c.rec_out - c.fade_out) / 2;
+    let on: Vec<(usize, &Clip)> = seq.tracks.iter().enumerate().filter(|(_, t)| t.enabled).flat_map(|(i, t)| t.clips.iter().map(move |c| (i, c))).filter(|(_, c)| c.enabled).collect();
+    // A shot with another layer over it at that moment cannot be judged from the movie.
+    let covered = |t: usize, at: i64| on.iter().any(|(u, o)| *u > t && o.rec_in <= at && at < o.rec_out);
+    let shots: Vec<&Clip> = on.iter().filter(|(t, c)| edit.media[c.media].link.is_some() && !covered(*t, middle(c))).map(|(_, c)| *c).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
                 while let Some((i, c)) = shots.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).map(|c| (c.rec_in, *c)) {
-                    let at = (c.rec_in + c.fade_in + c.rec_out - c.fade_out) / 2;
+                    let at = middle(c);
                     let Some(l) = &edit.media[c.media].link else { continue };
                     let rate = l.probe.rate.unwrap_or(seq.rate);
                     let source = if edit.media[c.media].still { 0 } else { rate.frame_at(c.source_at(at, seq.rate).unwrap_or_default()) };

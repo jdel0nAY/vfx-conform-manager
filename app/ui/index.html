@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VFX Conform Manager</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app" class="empty">
+  <section id="start">
+    <svg viewBox="0 0 120 54" aria-hidden="true"><path d="M2 40h30M36 40h46M86 40h32"/><path d="M36 24h26M70 24h30" class="b"/><path d="M50 8h20" class="c"/></svg>
+    <h1>Drop an edit here</h1>
+    <p>EDL, XML, FCPXML, AAF or OTIO</p>
+    <button id="open0" class="main">Open an edit</button>
+  </section>
+
+  <header>
+    <div class="line"><strong id="file"></strong><button id="open" class="quiet">Open</button></div>
+    <div class="line"><select id="seq" aria-label="Sequence"></select><span id="facts"></span></div>
+    <div id="guess" class="line" hidden><label for="fps">This list has no frame rate. It is</label><select id="fps"><option>23.976</option><option>24</option><option>25</option><option>29.97</option><option>30</option><option>50</option><option>59.94</option><option>60</option></select><button id="setfps" class="quiet">Use it</button></div>
+  </header>
+
+  <section id="time">
+    <canvas id="line" tabindex="0" role="img" aria-label="Timeline. Click a clip to see its checks"></canvas>
+    <div id="readout"></div>
+  </section>
+
+  <section id="sources">
+    <div class="src"><button id="media"><b>Footage</b><span></span><em></em></button><button class="x" id="media-x" aria-label="Work offline">&times;</button></div>
+    <div class="src"><button id="ref"><b>Reference</b><span></span><em></em></button><button class="x" id="ref-x" aria-label="Remove the reference movie">&times;</button></div>
+  </section>
+
+  <section id="checks">
+    <div id="chips" role="group" aria-label="Show"></div>
+    <ul id="list"></ul>
+  </section>
+
+  <footer>
+    <div id="options" hidden>
+      <div><label for="prefix">Shot name</label><input id="prefix" value="SH" size="6" spellcheck="false"><span>_0010</span></div>
+      <div><label for="handles">Handles</label><input id="handles" type="number" min="0" max="999" value="8"><span>frames</span></div>
+      <div><label for="top">Reference bars</label><input id="top" type="number" min="0" value="0" aria-label="Bar at the top, pixels"><input id="bottom" type="number" min="0" value="0" aria-label="Bar at the bottom, pixels"><span>top, bottom px</span></div>
+      <div><label for="out">Save in</label><button id="out" class="quiet"></button></div>
+    </div>
+    <div id="status" role="status" aria-live="polite"><span></span><button id="act" class="quiet" hidden></button><i></i></div>
+    <div id="go"><button id="ae" class="main">Build for After Effects</button><button id="prep">Prep package</button><button id="more" aria-label="Options" aria-expanded="false" aria-controls="options"><svg viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.8"/><circle cx="6" cy="11" r="1.8"/></svg></button></div>
+  </footer>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

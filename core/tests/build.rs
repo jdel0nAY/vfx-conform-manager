@@ -278,3 +278,26 @@ fn trouble_inside_a_nest_is_flagged() {
     let flags = preflight::check(&e, 0);
     assert_eq!(flags.iter().filter(|f| f.level == preflight::Level::Risky && f.clip == "c1 > c0").count(), 2, "{flags:?}");
 }
+
+#[test]
+fn the_window_and_the_command_line_get_the_same_facts() {
+    let dir = std::env::temp_dir().join(format!("vcm-job-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("cut 1.edl");
+    std::fs::write(&file, "TITLE: x\n001 AAA V C 01:00:00:00 01:00:02:00 01:00:00:00 01:00:02:00\n002 BBB V C 01:00:00:00 01:00:02:00 01:00:02:00 01:00:03:00\nM2 BBB 048.0 01:00:00:00\n").unwrap();
+    let mut j = job::Job::open(&file, ReadOptions::default()).unwrap();
+    assert!(j.view().rate_guessed);
+    j.set_known(ReadOptions { rate: Some(FrameRate::FPS_24), size: None }).unwrap();
+    let v = j.view();
+    assert!(!v.rate_guessed);
+    assert_eq!(v.tracks[0].iter().map(|c| (c.from, c.to, c.state)).collect::<Vec<_>>(), [(0, 48, "ok"), (48, 72, "change")]);
+    assert!(j.set_sequence(4).is_err());
+    let stop = |_: i64, _: i64| false;
+    // Offline: a package without movies, and nothing is ever overwritten.
+    let a = j.write_prep(&dir.join("o"), &Default::default(), &stop).unwrap();
+    let b = j.write_prep(&dir.join("o"), &Default::default(), &stop).unwrap();
+    assert!(a.dir.ends_with("v001") && b.dir.ends_with("v002") && a.dir.join("cut_1_v001_V1.edl").exists());
+    assert!(j.write_ae(&dir.join("o")).unwrap().file.exists());
+    assert_eq!(std::fs::read(dir.join("o/_received/cut 1.edl")).unwrap(), std::fs::read(&file).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["core", "cli"]
+members = ["core", "cli", "app"]
+# The window needs system libraries on Linux; build it with `cargo build -p vcm-app`.
+default-members = ["core", "cli"]
 
 [workspace.package]
 version = "0.1.0"

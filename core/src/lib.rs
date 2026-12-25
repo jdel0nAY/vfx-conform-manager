@@ -1,6 +1,7 @@
 //! VFX Conform Manager core: no window, no host application. Reads edits, checks them, links
 //! footage and writes what After Effects and the conform package need.
 pub mod ae;
+pub mod job;
 pub mod link;
 pub mod media;
 pub mod model;

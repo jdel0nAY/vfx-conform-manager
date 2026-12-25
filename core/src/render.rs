@@ -32,7 +32,7 @@ pub struct Outputs<'a> {
     pub title: &'a str,
 }
 
-pub fn reference(edit: &Edit, s: &Sequence, picture: &Picture, out: &Outputs) -> Result<()> {
+pub fn reference(edit: &Edit, s: &Sequence, picture: &Picture, out: &Outputs, tick: crate::job::Progress) -> Result<()> {
     for p in [out.clean, out.burnin] {
         if p.exists() {
             return Err(format!("{} already exists; nothing is overwritten", p.display()));
@@ -71,12 +71,18 @@ pub fn reference(edit: &Edit, s: &Sequence, picture: &Picture, out: &Outputs) ->
     let mut child = cmd.stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg could not be started ({e})"))?;
     let mut sink = child.stdin.take().ok_or("ffmpeg has no input")?;
     let fed = match picture {
-        Picture::Movie { path, offset } => feed_movie(path, *offset, s, w, h, total, &mut sink),
-        Picture::Footage => feed_footage(edit, s, w, h, total, &mut sink),
+        Picture::Movie { path, offset } => feed_movie(path, *offset, s, w, h, total, &mut sink, tick),
+        Picture::Footage => feed_footage(edit, s, w, h, total, &mut sink, tick),
     };
     drop(sink);
+    if fed.as_ref().is_err_and(|e| e == crate::job::STOPPED) {
+        let _ = child.kill();
+    }
     let done = child.wait_with_output().map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&work);
+    if fed.as_ref().is_err_and(|e| e == crate::job::STOPPED) {
+        return fed;
+    }
     if !done.status.success() {
         return Err(format!("ffmpeg failed: {}", String::from_utf8_lossy(&done.stderr).trim()));
     }
@@ -98,13 +104,16 @@ fn black(w: u32, h: u32) -> Vec<u8> {
     v
 }
 
-fn feed_movie(path: &str, offset: i64, s: &Sequence, w: u32, h: u32, total: i64, sink: &mut impl Write) -> Result<()> {
+fn feed_movie(path: &str, offset: i64, s: &Sequence, w: u32, h: u32, total: i64, sink: &mut impl Write, tick: crate::job::Progress) -> Result<()> {
     let rate = crate::media::probe(path)?.rate.unwrap_or(s.rate);
     let mut r = Frames::open(path, false, rate, offset.max(0), &fit_filter(w, h, false), "yuv420p", frame_size(w, h))?;
     let empty = black(w, h);
     let mut buf = empty.clone();
     let mut more = true;
     for f in 0..total {
+        if f % 12 == 0 && !tick(f, total) {
+            return Err(crate::job::STOPPED.into());
+        }
         if f + offset >= 0 && more {
             more = r.next(&mut buf);
         }
@@ -178,11 +187,14 @@ impl Player {
     }
 }
 
-fn feed_footage(edit: &Edit, s: &Sequence, w: u32, h: u32, total: i64, sink: &mut impl Write) -> Result<()> {
+fn feed_footage(edit: &Edit, s: &Sequence, w: u32, h: u32, total: i64, sink: &mut impl Write, tick: crate::job::Progress) -> Result<()> {
     let clips: Vec<&Clip> = s.tracks.iter().filter(|t| t.enabled).flat_map(|t| &t.clips).filter(|c| c.enabled).collect();
     let mut open: HashMap<usize, Player> = HashMap::new();
     let empty = black(w, h);
     for f in 0..total {
+        if f % 12 == 0 && !tick(f, total) {
+            return Err(crate::job::STOPPED.into());
+        }
         open.retain(|i, _| clips[*i].rec_out > f);
         // Topmost clip, plus whatever a dissolve still lets through.
         let mut stack = Vec::new();

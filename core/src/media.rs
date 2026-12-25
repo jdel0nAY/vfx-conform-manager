@@ -5,13 +5,12 @@ use craft_timeline::{FrameRate, edl};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 
-/// `ffmpeg` or `ffprobe`: the folder in `VCM_FFMPEG_DIR` if set, else the one on the PATH.
+/// `ffmpeg` or `ffprobe`: the folder in `VCM_FFMPEG_DIR`, else next to this program, else on the PATH.
 pub fn tool(name: &str) -> Command {
-    let mut c = match std::env::var_os("VCM_FFMPEG_DIR") {
-        Some(d) => {
-            let p = std::path::Path::new(&d).join(name);
-            Command::new(std::path::absolute(&p).unwrap_or(p))
-        }
+    let set = std::env::var_os("VCM_FFMPEG_DIR").map(|d| std::path::Path::new(&d).join(name));
+    let beside = || std::env::current_exe().ok()?.parent().map(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).filter(|p| p.is_file());
+    let mut c = match set.or_else(beside) {
+        Some(p) => Command::new(std::path::absolute(&p).unwrap_or(p)),
         None => Command::new(name),
     };
     c.stdin(Stdio::null());

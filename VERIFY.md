@@ -4,6 +4,7 @@
 1. `cargo test`: readers, Prep, linking, After Effects data.
 2. `cargo build --release && tests/end_to_end.sh`: 240 made-up frames, each carrying its own number, compared with `tests/truth.json` in both reference movies and in the After Effects script (run in a stand-in, which is not After Effects).
 3. Optional, local only: `VCM_SOLO=folder cargo test --release --test refcheck -- --ignored --nocapture sol_levante`. The folder holds `anim.mov` (Netflix Open Content, `SolLevante_Animatics_ver1_H264.mov`, CC BY 4.0) and `SolLevante_Animatics_ver1_H264.otio` from github.com/darbyjohnston/otio-oc-examples.
+4. The window, on Linux: build `vcm-app` (see the readme), then `xvfb-run -a dbus-run-session python3 tests/drive_window.py NEW_FOLDER MEDIA_FOLDER`. It opens, links, compares, builds, stops halfway and makes a package. It needs `webkit2gtk-driver`. The file dialogs are not covered.
 
 ## In the real After Effects, on Windows (not done yet)
 Write down the After Effects version first.
@@ -20,4 +21,4 @@ Write down the After Effects version first.
 Evidence: the check output, one screenshot of the timeline, the version number.
 
 ## Not covered yet
-Real After Effects, Windows paths on a real drive, ProRes/MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.
+Real After Effects, the window on Windows (WebView2, dialogs, dropping files, "Show" in Explorer), Windows paths on a real drive, ProRes/MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.

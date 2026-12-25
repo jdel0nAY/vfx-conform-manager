@@ -1,6 +1,12 @@
 # VFX Conform Manager
 
-Any edit in, checked and relinked, then built in After Effects or written out as a clean conform package. This is the engine and its command line; the window comes next.
+Any edit in, checked and relinked, then built in After Effects or written out as a clean conform package.
+
+![The window with an edit open, its checks listed under a small timeline](docs/window.png)
+
+Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: not tried yet on Windows or in a real After Effects.
+
+The same engine runs from the command line:
 
 ```
 vcm list  cut.xml
@@ -9,11 +15,18 @@ vcm ae    cut.xml --media D:\job\footage --ref cut_ref.mov
 vcm prep  cut.xml --media D:\job\footage
 ```
 
-Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and OpenTimelineIO. Needs `ffmpeg` and `ffprobe` on the PATH, or `VCM_FFMPEG_DIR`.
+Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and OpenTimelineIO. Needs `ffmpeg` and `ffprobe` next to the program or on the PATH, or a folder in `VCM_FFMPEG_DIR`.
 
 **prep** writes `EDITNAME_conform/Prep/v001/`: one EDL per track, one XML, a shot list with handles, a clean reference movie and one with the data in bars added above and below the picture.
 
 **ae** writes a script to run in After Effects. It adds one folder to the open project, in one undo step.
+
+## Build
+```
+cargo build --release                                              the command line, vcm
+cargo build --release -p vcm-app --features custom-protocol        the window, vcm-app
+```
+The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windows 11), `libwebkit2gtk-4.1-dev` on Linux.
 
 ## Limits today
 - AAF: speed changes and effects cannot be read. The check says so for the whole file, not per shot.
@@ -22,7 +35,7 @@ Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and Op
 - Source files stay as they are; colour is not converted. Log footage looks like log.
 - `.prproj` and `.aep` files are not read yet.
 
-`core/` has the logic, `adapters/` the scripts that run inside other apps, `cli/` the command. Built on [craft-libs](https://github.com/storytold/craft-libs) (MIT or Apache 2.0), pinned to one commit. Sample edits in `core/tests/fixtures/otio` come from the OpenTimelineIO project (Apache 2.0). See `VERIFY.md` and `docs/`.
+`core/` has the logic, `adapters/` the scripts that run inside other apps, `cli/` the command, `app/` the window. Built on [craft-libs](https://github.com/storytold/craft-libs) (MIT or Apache 2.0), pinned to one commit. Sample edits in `core/tests/fixtures/otio` come from the OpenTimelineIO project (Apache 2.0). See `VERIFY.md` and `docs/`.
 
 ## Licence
 [MIT](LICENSE). The sample edits in `core/tests/fixtures/otio` keep their own Apache 2.0 licence.
