@@ -24,5 +24,15 @@ Write down the After Effects version first.
 13. After all of that passes: the same on a real edit with its reference movie. Keep its files and pictures out of this repository.
 Evidence: the check output, one screenshot of the timeline, the version number.
 
+## What After Effects lets a script set about colour (not done yet)
+
+Adobe documents little of this, so a script asks the real application.
+
+1. `python tests/color_chart.py make NEW_FOLDER` (needs ffmpeg).
+2. New empty project in After Effects. File > Scripts > Run Script File, pick `tests/ae_color_probe.jsx`, then that folder.
+3. It writes `ae_probe` in the folder: `probe.txt` (every colour setting a script can see, and which ones take a value), four small OpenColorIO configs that name each file's space in their file rules, and the chart rendered through each.
+
+`tests/ae_color_probe.py` makes the script again. It checks each config against the official values first.
+
 ## Not covered yet
 Real After Effects, the window on Windows (WebView2, dialogs, dropping files, "Show" in Explorer), Windows paths on a real drive, files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.
