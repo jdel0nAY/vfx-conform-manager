@@ -28,8 +28,13 @@ def make(out):
         else:
             row = b"".join(struct.pack("<3H", *[round(min(max(c, 0), 1) * 65535) for c in patches[x // 64]]) for x in range(W)); raw = row * H * 24; src = "rgb48le"; frames = 24
             m = ("bt2020", "smpte2084", "bt2020nc", "bt2020") if "PQ" in space else ("bt709", "bt709", "bt709", "bt709") if "graded" in name else ("unknown", "unknown", "bt709", "bt709")
-            enc = ["-vf", f"scale=out_color_matrix={m[3]}:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p10le", "-c:v", "prores_ks", "-profile:v", "4444", "-qscale:v", "1", "-color_primaries", m[0], "-color_trc", m[1], "-colorspace", m[2]]
+            enc = ["-vf", f"scale=out_color_matrix={m[3]}:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p10le,setparams=color_primaries={m[0]}:color_trc={m[1]}:colorspace={m[2]}", "-c:v", "prores_ks", "-profile:v", "4444", "-qscale:v", "1"]
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", src, "-s", f"{W}x{H}", "-r", "24", "-i", "-", *enc, "-frames:v", str(frames), path], input=raw, check=True)
+        if name.endswith("mov") and m[1] != "unknown":
+            # Some files name their matrix in the container only, and newer ffmpegs forget it on the way: make these such files.
+            b = bytearray(open(path, "rb").read()); at = b.find(b"icpf")
+            while at >= 0: b[at + 18:at + 21] = b"\2\2\2"; at = b.find(b"icpf", at + 4)
+            open(path, "wb").write(b)
         edl += ["%03d  AX V C 00:00:00:00 00:00:00:08 %s %s" % (n + 1, tc(n * 8), tc(n * 8 + 8)), "* FROM CLIP NAME: " + name, ""]
         clips.append({"file": name, "space": space, "say": bool(say), "views": d["views"]})
     open(out + "/chart.edl", "w").write("\n".join(edl)); json.dump({"clips": clips}, open(out + "/chart.json", "w"))
@@ -45,5 +50,7 @@ def check(out, movie, view):
             ok = all(abs(a - b) <= (3 if b > 10 else 10) for a, b in zip(got, want))
             worst = max([worst] + [abs(a - b) for a, b in zip(got, want) if b > 10])
             if not ok: bad += 1; print(c["file"], "patch", k, "is", list(got), "should be", [round(x) for x in want])
+    tags = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=color_space,color_transfer,color_primaries,color_range", "-of", "csv=p=0", movie], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    if tags != "tv,bt709,bt709,bt709": bad += 1; print("the movie's tags are", tags)
     print(f"movie chart, {view}: {seen} patches, {bad} wrong, worst difference {worst:.1f} of 255 (near black left out)"); sys.exit(bool(bad or not seen))
 make(sys.argv[2]) if sys.argv[1] == "make" else check(*sys.argv[2:])

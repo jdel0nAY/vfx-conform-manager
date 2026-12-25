@@ -57,7 +57,7 @@ impl Develop {
             return Develop { chain, layout: Layout::Float { half, planes }, from: (p.width, p.height), width, height, filter: "null".into(), pix: p.pix.clone(), bytes };
         }
         // A small untagged proxy of log or HDR footage was still never SD video.
-        let matrix = if p.no_matrix { ":in_color_matrix=bt709" } else { "" };
+        let matrix = if p.no_matrix { ":in_color_matrix=bt709".into() } else { crate::media::matrix(p) };
         let filter = format!("{before}scale={width}:{height}:flags=bicubic+accurate_rnd+full_chroma_int{matrix},format=rgba64le");
         Develop { chain, layout: Layout::Rgba64, from: (width, height), width, height, filter, pix: "rgba64le".into(), bytes: (width * height * 8) as usize }
     }

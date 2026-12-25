@@ -221,6 +221,8 @@ pub struct Probe {
     pub assume_709: bool,
     /// YUV that does not say its matrix, at any size.
     pub no_matrix: bool,
+    /// The matrix it names, as ffmpeg calls it; empty when it names none.
+    pub matrix: String,
     /// Pixel format, as ffmpeg calls it.
     pub pix: String,
     pub color: ColorTags,

@@ -47,9 +47,11 @@ pub fn is_image(path: &str) -> bool {
     path.rsplit('.').next().is_some_and(|e| IMAGES.contains(&e.to_lowercase().as_str()))
 }
 
-/// Option for ffmpeg's `scale` filter, after its other options.
-pub fn matrix(p: &Probe) -> &'static str {
-    if p.assume_709 { ":in_color_matrix=bt709" } else { "" }
+/// Option for ffmpeg's `scale` filter, after its other options. The file's own matrix is always named:
+/// newer ffmpegs forget it when only the container says it, and take the picture for SD.
+pub fn matrix(p: &Probe) -> String {
+    let name = if p.assume_709 { "bt709" } else { &p.matrix };
+    if name.is_empty() { String::new() } else { format!(":in_color_matrix={name}") }
 }
 
 pub fn probe(path: &str) -> Result<Probe> {
@@ -75,6 +77,8 @@ pub fn probe(path: &str) -> Result<Probe> {
     // HD that does not say its colour matrix is Rec. 709; ffmpeg would take it for SD.
     p.no_matrix = pix.starts_with("yuv") && matches!(s["color_space"].as_str(), None | Some("unknown" | "unspecified"));
     p.assume_709 = p.no_matrix && p.height >= 720;
+    let named = s["color_space"].as_str().filter(|m| ["bt709", "bt2020nc", "smpte170m", "bt470bg", "smpte240m", "fcc"].contains(m));
+    p.matrix = named.filter(|_| pix.starts_with("yuv")).unwrap_or("").into();
     p.alpha = ["yuva", "rgba", "bgra", "argb", "abgr", "gbrap", "ya8", "ya16", "yaf", "pal8"].iter().any(|a| pix.starts_with(a));
     p.pix = pix.into();
     p.color = color_tags(path, s, &v["format"]);

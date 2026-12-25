@@ -179,7 +179,7 @@ impl Library {
         };
         let view = if view == OFF || ordinary(view) { view } else if self.own { &self.views.iter().find(|e| e.id != OFF && ordinary(&e.id))?.id } else if view.contains("ACES 1") { ACES1 } else { ACES2 };
         let display = view.split(" | ").next().unwrap_or("").to_lowercase();
-        Some((view, if display.contains("srgb") { "iec61966-2-1" } else if display.contains("gamma 2.2") { "gamma22" } else { "bt709" }))
+        Some((view, if display.contains("srgb") { "iec61966-2-1" } else if display.contains("gamma 2.2") { "bt470m" } else { "bt709" }))
     }
     /// What this library calls one of the built-in spaces.
     fn ours(&self, space: &str) -> Option<String> {

@@ -61,7 +61,8 @@ pub fn reference(edit: &Edit, s: &Sequence, picture: &Picture, out: &Outputs, ti
         cmd.arg("-i").arg(std::path::absolute(path).map_err(|e| e.to_string())?);
         sound = true;
     }
-    cmd.args(["-filter_complex", &format!("[0:v]split[a][t];[t]pad={w}:{}:0:{}:black,ass=data.ass[b]", h + b.top + b.bottom, b.top)]);
+    // The colour tags go on the pictures: newer ffmpegs ignore them as options of the output.
+    cmd.args(["-filter_complex", &format!("[0:v]setparams=colorspace=bt709:color_primaries=bt709:color_trc={}:range=tv,split[a][t];[t]pad={w}:{}:0:{}:black,ass=data.ass[b]", out.curve, h + b.top + b.bottom, b.top)]);
     let absolute = |p: &Path| std::path::absolute(p).map_err(|e| e.to_string());
     for (label, path) in [("[a]", absolute(out.clean)?), ("[b]", absolute(out.burnin)?)] {
         cmd.args(["-map", label]);
@@ -69,7 +70,6 @@ pub fn reference(edit: &Edit, s: &Sequence, picture: &Picture, out: &Outputs, ti
             cmd.args(["-map", "1:a:0", "-c:a", "aac", "-b:a", "256k"]);
         }
         cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-g", &nominal(s.rate).max(1).to_string()]);
-        cmd.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", out.curve, "-color_range", "tv"]);
         cmd.args(["-t", &format!("{:.6}", total as f64 / s.rate.as_f64()), "-timecode", &s.tc(0), "-movflags", "+faststart"]).arg(path);
     }
     let mut child = cmd.stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg could not be started ({e})"))?;
