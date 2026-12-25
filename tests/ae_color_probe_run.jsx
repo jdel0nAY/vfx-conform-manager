@@ -1,11 +1,10 @@
-// ES3. Writes everything it finds to ae_probe/probe.txt in the chart folder.
-(function (data) {
-    var p = app.project, home, out, log, i;
+// ES3. Writes everything it finds to a new ae_effects folder in the chart folder. PROBE_ONLY = [4] runs just that config.
+(function (data, only) {
+    var p = app.project, home, out, log, i, n = 1, first = null, IN = "ADBE OCIO Color Space Transform", VIEW = "ADBE OCIO Display Transform";
     if (p && (p.file || p.numItems)) { alert("Run this in a new, empty project."); return; }
     home = Folder.selectDialog("The chart folder, the one that holds chart.edl");
     if (!home) { return; }
-    out = new Folder(home.fsName + "/ae_probe");
-    if (out.exists) { alert("ae_probe is already there. Rename it first."); return; }
+    while ((out = new Folder(home.fsName + "/ae_effects_" + n)).exists) { n++; }
     out.create();
     log = new File(out.fsName + "/probe.txt");
     log.encoding = "UTF-8";
@@ -16,98 +15,88 @@
         var r;
         try { r = f(); say(what + ": " + r); return r; } catch (e) { say(what + ": FAILED " + e.toString()); return null; }
     }
-    // Names a script can see on an object; documented or not.
-    function names(o, match) {
-        var a = [], k, list, n;
-        for (k = 0; k < 2; k++) {
-            list = k ? o.reflect.methods : o.reflect.properties;
-            for (n = 0; n < list.length; n++) { if (!match || match.test(list[n].name)) { a.push(list[n].name + (k ? "()" : "")); } }
-        }
-        return a.join(" ");
-    }
-    var COLOR = /colou?r|ocio|lut|linear|gamma|space|profile|aces|view|display|bits/i;
-    function values(o, title) {
-        var a = o.reflect.properties, n;
-        function one(name) { attempt("  " + title + "." + name, function () { return String(o[name]); }); }
-        for (n = 0; n < a.length; n++) { if (COLOR.test(a[n].name)) { one(a[n].name); } }
-    }
     function fresh() { app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES); app.newProject(); return app.project; }
-
-    say("After Effects " + app.version + " build " + app.buildName + " on " + $.os);
-    p = app.project || app.newProject();
-    say("PROJECT NAMES " + names(p, COLOR));
-    values(p, "project");
-    attempt("PROFILES", function () { return p.listColorProfiles().join(" | "); });
-    for (i = 0; i < app.effects.length; i++) {
-        if (/ocio|opencolor|lut|color space|colour space|profile/i.test(app.effects[i].displayName + " " + app.effects[i].matchName)) { say("EFFECT " + app.effects[i].displayName + " = " + app.effects[i].matchName); }
+    // A menu's entries come with their family in front: Input/ARRI/ARRI LogC4.
+    function choose(fx, number, name, again) {
+        var t = fx.property(fx.matchName + "-000" + number), list = t.propertyParameters, k, tail = "/" + name;
+        for (k = 0; k < list.length; k++) {
+            if (list[k] === name || list[k].slice(-tail.length) === tail) { t.setValue(k + 1); return t.value === k + 1 ? k + 1 : "asked " + (k + 1) + ", is " + t.value; }
+        }
+        // The menus seem to stay those of the first config of the session: does the effect's own reset renew them?
+        if (!again) { fx.property(fx.matchName === IN ? 3 : 5).setValue(1); return "after a reset, " + choose(fx, number, name, true); }
+        return "NOT IN THE MENU: " + name + " of " + list.join(" | ");
+    }
+    function add(layer, what) { return layer.property("ADBE Effect Parade").addProperty(what); }
+    function render(comp, name) {
+        var q, om, k;
+        while (p.renderQueue.numItems) { p.renderQueue.item(1).remove(); }
+        q = p.renderQueue.items.add(comp); om = q.outputModule(1);
+        for (k = 0; k < om.templates.length; k++) { if (/lossless/i.test(om.templates[k]) && !/alpha|_hidden/i.test(om.templates[k])) { om.applyTemplate(om.templates[k]); break; } }
+        om.file = new File(out.fsName + "/" + name + ".avi");
+        attempt("render " + name, function () { p.renderQueue.render(); return "done"; });
+    }
+    function setup(file) {
+        p = fresh();
+        p.bitsPerChannel = 32; p.colorManagementSystem = 1; p.ocioConfigurationFile = file.fsName;
+        say("bits " + p.bitsPerChannel + ", engine " + p.colorManagementSystem + ", config " + p.ocioConfigurationFile + ", working " + p.workingSpace);
     }
 
     function run(c, n) {
-        var file = new File(out.fsName + "/config_" + n + ".ocio"), comp, k, item, items = [], layer, q, om, t, pick = null, fx, m;
+        var file = new File(out.fsName + "/config_" + n + ".ocio"), comp, k, item, layer, view, tries, m;
         say("\n==== CONFIG " + n + ": " + c.name + ", view " + c.view);
         file.encoding = "UTF-8"; file.lineFeed = "Unix"; file.open("w"); file.write(c.text); file.close();
-        p = fresh();
-        attempt("bits", function () { p.bitsPerChannel = 32; return p.bitsPerChannel; });
-        attempt("engine", function () { p.colorManagementSystem = 1; return p.colorManagementSystem; });
-        attempt("config", function () { p.ocioConfigurationFile = file.fsName; return p.ocioConfigurationFile; });
-        values(p, "project");
-        attempt("PROFILES", function () { return p.listColorProfiles().join(" | "); });
-        attempt("working", function () { p.workingSpace = "ACEScg"; return p.workingSpace; });
+        setup(file);
         comp = p.items.addComp("chart " + n, 640, 360, 1, data.files.length * 8 / 24, 24);
         for (k = 0; k < data.files.length; k++) {
-            try {
-                item = p.importFile(new ImportOptions(new File(home.fsName + "/media/" + data.files[k])));
-                items.push(item);
-                layer = comp.layers.add(item);
-                layer.startTime = k * 8 / 24; layer.inPoint = k * 8 / 24; layer.outPoint = (k + 1) * 8 / 24;
-            } catch (e) { say("IMPORT " + data.files[k] + ": FAILED " + e.toString()); }
+            item = p.importFile(new ImportOptions(new File(home.fsName + "/media/" + data.files[k])));
+            layer = comp.layers.add(item);
+            layer.startTime = k * 8 / 24; layer.inPoint = k * 8 / 24; layer.outPoint = (k + 1) * 8 / 24;
+            if (!c.spaces[data.files[k]]) { say(data.files[k] + ": this config has no space for it"); continue; }
+            (function (l, space) {
+                attempt(l.name + " from " + space, function () { var fx = add(l, IN); return choose(fx, 1, space) + " to " + choose(fx, 2, "ACEScg"); });
+            }(layer, c.spaces[data.files[k]]));
         }
-        if (items.length) {
-            if (n === 1) { say("ITEM NAMES " + names(items[0], COLOR)); say("SOURCE NAMES " + names(items[0].mainSource)); say("COMP NAMES " + names(comp, COLOR)); }
-            for (k = 0; k < items.length; k++) { say(" " + items[k].name); values(items[k].mainSource, "source"); }
-            // What the built-in color effects offer a script.
-            for (k = 0; k < app.effects.length; k++) {
-                if (!/ocio|opencolor/i.test(app.effects[k].displayName + app.effects[k].matchName)) { continue; }
-                try {
-                    fx = comp.layer(1).property("ADBE Effect Parade").addProperty(app.effects[k].matchName);
-                    for (m = 1; m <= fx.numProperties; m++) {
-                        t = fx.property(m);
-                        say("  " + app.effects[k].matchName + " / " + t.name + " = " + t.matchName + ", type " + t.propertyValueType + attemptText(t));
-                    }
-                    fx.remove();
-                } catch (e2) { say("EFFECT " + app.effects[k].matchName + ": FAILED " + e2.toString()); }
-            }
+        view = comp.layers.addSolid([1, 1, 1], "View", 640, 360, 1, comp.duration);
+        view.adjustmentLayer = true;
+        attempt("view", function () {
+            var fx = add(view, VIEW), d = c.view.split(" | ");
+            say("displays " + fx.property(VIEW + "-0002").propertyParameters.join(" | ") + "; views " + fx.property(VIEW + "-0003").propertyParameters.join(" | "));
+            return choose(fx, 1, "ACEScg") + ", " + choose(fx, 2, d[0]) + ", " + choose(fx, 3, d[1]);
+        });
+        attempt("saved", function () { p.save(new File(out.fsName + "/effects_" + n + ".aep")); return "yes"; });
+        if (!first) { first = { file: p.file, n: n }; }
+        render(comp, "effects_" + n);
+        // Does a working space take under any of the names After Effects itself shows?
+        tries = ["ACES/ACEScg", "scene_linear: ACEScg", "scene_linear", "ACEScg ACES Working Space AMPAS S-2014-004"];
+        for (m = 0; m < tries.length; m++) {
+            (function (name) {
+                app.beginSuppressDialogs();
+                attempt("working space \"" + name + "\"", function () { p.workingSpace = name; return p.workingSpace; });
+                app.endSuppressDialogs(false);
+            }(tries[m]));
+            if (p.workingSpace && p.workingSpace !== "None") { break; }
         }
-        attempt("saved", function () { p.save(new File(out.fsName + "/probe_" + n + ".aep")); return "yes"; });
-        q = p.renderQueue.items.add(comp); om = q.outputModule(1);
-        say("TEMPLATES " + om.templates.join(" | "));
-        for (k = 0; k < om.templates.length; k++) { if (/lossless/i.test(om.templates[k]) && !/alpha|_hidden/i.test(om.templates[k])) { pick = om.templates[k]; break; } }
-        if (pick) { om.applyTemplate(pick); }
-        attempt("OUTPUT", function () { return om.getSettings().toSource(); });
-        om.file = new File(out.fsName + "/chart_" + n + ".avi");
-        attempt("render", function () { p.renderQueue.render(); return "written to " + om.file.fsName; });
-        attempt("picture", function () { comp.saveFrameToPng(4 / 24, new File(out.fsName + "/frame_" + n + ".png")); return "asked"; });
-    }
-    function attemptText(t) {
-        var s = "";
-        try { s += ", value " + t.value; } catch (e) { s += ", no value"; }
-        try { if (t.isDropdownEffect || t.hasMin) { s += ", from " + t.minValue + " to " + t.maxValue; } } catch (e2) { s += ", no range"; }
-        try { s += ", choices " + t.propertyParameters.join(" | "); } catch (e3) { s += ", no choices"; }
-        return s;
+        if (p.workingSpace && p.workingSpace !== "None") {
+            for (k = 1; k <= comp.numLayers; k++) { comp.layer(k).effectsActive = false; }
+            render(comp, "managed_" + n);
+            attempt("saved", function () { p.save(new File(out.fsName + "/managed_" + n + ".aep")); return "yes"; });
+        }
     }
 
     for (i = 0; i < data.configs.length; i++) {
+        if (only && String(only) !== String(i + 1)) { continue; }
         try { run(data.configs[i], i + 1); } catch (e4) { say("CONFIG " + (i + 1) + ": STOPPED " + e4.toString() + " line " + e4.line); }
     }
-    // Whether a color setting goes away with one Undo.
-    p = fresh();
-    attempt("UNDO", function () {
-        var before = p.bitsPerChannel + "/" + p.colorManagementSystem, after;
-        app.beginUndoGroup("probe"); p.bitsPerChannel = 32; p.colorManagementSystem = 1; p.items.addFolder("x"); app.endUndoGroup();
-        app.executeCommand(app.findMenuCommandId("Undo probe") || 16);
-        after = p.bitsPerChannel + "/" + p.colorManagementSystem;
-        return before + " then " + after + ", items left " + p.numItems;
-    });
+    // Do the choices survive closing and opening, after other configs were in use?
+    if (first) {
+        try {
+            say("\n==== OPENED AGAIN: config " + first.n);
+            p.close(CloseOptions.DO_NOT_SAVE_CHANGES);
+            p = app.open(first.file);
+            say("engine " + p.colorManagementSystem + ", config " + p.ocioConfigurationFile);
+            for (i = 1; i <= p.numItems; i++) { if (p.item(i) instanceof CompItem) { render(p.item(i), "effects_" + first.n + "_again"); break; } }
+        } catch (e5) { say("STOPPED " + e5.toString() + " line " + e5.line); }
+    }
     log.close();
     alert("Done: " + log.fsName);
-}(PROBE));
+}(PROBE, typeof PROBE_ONLY === "undefined" ? null : PROBE_ONLY));

@@ -1,5 +1,5 @@
-"""Makes the script that asks a real After Effects what it lets a script set about colour, and renders the chart of
-tests/color_chart.py through OpenColorIO configs that name each file's space in their file rules.
+"""Makes the script that puts After Effects' own OpenColorIO effects on the chart of tests/color_chart.py, with a small
+config made for it, and renders it: one effect per clip into ACEScg, and the view on an adjustment layer on top.
 Needs opencolorio==2.6.0. Usage: tests/ae_color_probe.py > tests/ae_color_probe.jsx"""
 import csv, json, os, re, sys
 import PyOpenColorIO as o
@@ -49,10 +49,11 @@ def build(base, version):
             if row[0] == space and row[1] == f"{D} | {view}":
                 v = [float(x) for x in row[2:]]; out = cpu.applyRGB(v[:3])
                 assert all(abs(x - y) < 1 / 1023 for x, y in zip(out, v[3:]) if 0 <= y <= 1), f"{file}: {out}, not {v[3:]}"
-    return text, f"{D} | {view}"
+    spaces = {file: s for space, (file, _) in FILES.items() if (s := back.getCanonicalName(space) or (OWN if space == f"{D} | {view}" else ""))}
+    return text, f"{D} | {view}", spaces
 configs = []
 for name, base, version in BASES:
-    try: text, view = build(base, version); configs.append({"name": name, "view": view, "text": text})
+    try: text, view, spaces = build(base, version); configs.append({"name": name, "view": view, "spaces": spaces, "text": text})
     except Exception as e: print(name, "left out:", e, file=sys.stderr)
 order = [FILES[s][0] for s in dict.fromkeys(r[0] for r in TRUTH)]  # the order of the cuts in chart.edl
 print("// Made by tests/ae_color_probe.py. Run in an empty project; it asks for the chart folder.\nvar PROBE = " + json.dumps({"files": order, "configs": configs}) + ";")

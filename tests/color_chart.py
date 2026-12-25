@@ -51,6 +51,6 @@ def check(out, movie, view):
             worst = max([worst] + [abs(a - b) for a, b in zip(got, want) if b > 10])
             if not ok: bad += 1; print(c["file"], "patch", k, "is", list(got), "should be", [round(x) for x in want])
     tags = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=color_space,color_transfer,color_primaries,color_range", "-of", "csv=p=0", movie], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-    if tags != "tv,bt709,bt709,bt709": bad += 1; print("the movie's tags are", tags)
+    if movie.endswith(".mp4") and tags != "tv,bt709,bt709,bt709": bad += 1; print("the movie's tags are", tags)
     print(f"movie chart, {view}: {seen} patches, {bad} wrong, worst difference {worst:.1f} of 255 (near black left out)"); sys.exit(bool(bad or not seen))
 make(sys.argv[2]) if sys.argv[1] == "make" else check(*sys.argv[2:])

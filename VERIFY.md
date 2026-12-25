@@ -26,13 +26,16 @@ Write down the After Effects version first.
 13. After all of that passes: the same on a real edit with its reference movie. Keep its files and pictures out of this repository.
 Evidence: the check output, one screenshot of the timeline, the version number.
 
-## What After Effects lets a script set about colour (not done yet)
+## Color in a real After Effects
 
-Adobe documents little of this, so a script asks the real application.
+Adobe documents little of this, so a script asks the real application. First answers, After Effects 26.5 on Windows: a script can turn on OpenColorIO, choose a config file and set 32 bit. It cannot set the working space to `ACEScg` by that name, and there is no setting for the space of one file. The effects "OCIO Color Space Transform" and "OCIO Display Transform" do list every space and view of the config by name, but their menus stay those of the first config used since After Effects was started.
+
+Not done yet: the chart through those effects.
 
 1. `python tests/color_chart.py make NEW_FOLDER` (needs ffmpeg).
-2. New empty project in After Effects. File > Scripts > Run Script File, pick `tests/ae_color_probe.jsx`, then that folder.
-3. It writes `ae_probe` in the folder: `probe.txt` (every colour setting a script can see, and which ones take a value), four small OpenColorIO configs that name each file's space in their file rules, and the chart rendered through each.
+2. Start After Effects, new empty project. File > Scripts > Run Script File, pick `tests/ae_color_probe.jsx`, then that folder. It writes `ae_effects_1`: `probe.txt`, four small configs, a project and a movie for each.
+3. Start After Effects again and run it with only the last config (`PROBE_ONLY = [4]` before the script). It writes `ae_effects_2`.
+4. `python tests/color_chart.py check NEW_FOLDER MOVIE VIEW` for each movie. Pass: nothing wrong except in the files `probe.txt` says the config has no space for.
 
 `tests/ae_color_probe.py` makes the script again. It checks each config against the official values first.
 
