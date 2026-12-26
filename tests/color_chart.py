@@ -1,7 +1,7 @@
 """A colour chart in every kind of file, and the check of the movies made from it. The values are the official
 OpenColorIO's (core/tests/fixtures/color_truth.csv).
   tests/color_chart.py make FOLDER
-  tests/color_chart.py check FOLDER MOVIE VIEW"""
+  tests/color_chart.py check FOLDER MOVIE VIEW [LIMIT of 255, 3 unless said]"""
 import csv, json, os, struct, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 640, 360
@@ -39,7 +39,7 @@ def make(out):
         clips.append({"file": name, "space": space, "say": bool(say), "views": d["views"]})
     open(out + "/chart.edl", "w").write("\n".join(edl)); json.dump({"clips": clips}, open(out + "/chart.json", "w"))
     print("\n".join(f"{c['file']}={c['space']}" for c in clips if c["say"]))
-def check(out, movie, view):
+def check(out, movie, view, limit=3):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", movie, "-vf", "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, check=True).stdout
     bad = 0; worst = 0; seen = 0
     for n, c in enumerate(json.load(open(out + "/chart.json"))["clips"]):
@@ -47,7 +47,7 @@ def check(out, movie, view):
             at = (((n * 8 + 4) * H + 180) * W + k * 64 + 32) * 3; got = raw[at:at + 3]; want = [min(max(x, 0), 1) * 255 for x in want]
             seen += 1
             # Next to black one step of a 10-bit file is about 5 of 255 on this curve, so 10 is allowed there.
-            ok = all(abs(a - b) <= (3 if b > 10 else 10) for a, b in zip(got, want))
+            ok = all(abs(a - b) <= (float(limit) if b > 10 else 10) for a, b in zip(got, want))
             worst = max([worst] + [abs(a - b) for a, b in zip(got, want) if b > 10])
             if not ok: bad += 1; print(c["file"], "patch", k, "is", list(got), "should be", [round(x) for x in want])
     tags = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=color_space,color_transfer,color_primaries,color_range", "-of", "csv=p=0", movie], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()

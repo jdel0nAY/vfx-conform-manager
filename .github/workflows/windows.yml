@@ -27,6 +27,11 @@ jobs:
         run: |
           set -o pipefail
           sh tests/color.sh "${RUNNER_TEMP//\\//}/color" 2>&1 | tee color.log || { tail -12 color.log | sed 's/^/::error::/'; exit 1; }
+      - name: Rehearsal of the After Effects check
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          D="${RUNNER_TEMP//\\//}/ae"; (VCM="$PWD/target/release/vcm.exe" VCM_KIT=1 PY=python sh tests/ae_run.sh make "$D" && node tests/ae_run.js "$D") 2>&1 | tee ae.log || { tail -12 ae.log | sed 's/^/::error::/'; exit 1; }
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: vcm, path: target/release/vcm.exe }

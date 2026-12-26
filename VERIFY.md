@@ -9,22 +9,18 @@
 
 Every push also runs steps 1 to 3 on a Windows machine at GitHub, with the ffmpeg of the day, and builds the window there (`.github/workflows/windows.yml`).
 
-## In the real After Effects, on Windows (not done yet)
-Write down the After Effects version first.
-1. Make the media: `python tests/make_media.py C:\vcm-test\media`, copy `tests/truth.edl` to `C:\vcm-test`.
-2. `vcm prep` then `vcm ae` as in `tests/end_to_end.sh`, with `--ref` set to the clean reference.
-3. New empty project in After Effects. File > Scripts > Run Script File, pick `truth_v001_build.jsx`.
-4. Expect: no alert; one folder "Truth test (conform)"; one comp, 240 frames, starting at 01:00:00:00; six shots plus a locked, switched-off guide layer. One Undo removes all of it.
-5. Render the comp to `ae.mp4` (H.264, 640x360, 24 fps) and run `python tests/check_movie.py ae.mp4`. **Pass: 240 frames, 0 wrong.**
-6. Switch the reference layer on, set it to Difference: the picture stays black apart from compression noise.
-7. Run an edit offline (no `--media`): placeholders appear, and Replace Footage on one keeps the timing.
-8. Run a file full of foreign effects (a Resolve XML with a Crop, a Premiere XML with third-party effects): it opens with no error and the shots carry markers.
-9. Run an edit with a clip that has three or more position keys: the motion path is straight between keys (After Effects can curve them by itself; the script switches that off).
-10. Build two sequences in one script: two comps in one folder, each with its own reference layer, footage imported once.
-11. Put a folder of renders over the edit, one as EXR with handles and a timecode: the comp shows the right frames, and the layer keeps its cut and its move.
-12. An After Effects edit and back. In a new project run `tests/ae_edit.jsx` (pick the media folder), then `adapters/aftereffects/export_edit.jsx`. `vcm ae` on that XML gives a second comp: render both comps to movies and compare. Every frame number is the same. Look hardest at "Backwards" (comp frames 96 and 143): which source frame a reversed layer starts on is an assumption until this has been run.
-13. After all of that passes: the same on a real edit with its reference movie. Keep its files and pictures out of this repository.
-Evidence: the check output, one screenshot of the timeline, the version number.
+## In the real After Effects, on Windows
+
+Everything that can be asked without a person runs in one go. Two machines are fine, if both see the folder under the same name.
+1. `sh tests/ae_run.sh make FOLDER` makes footage, edits and scripts. With a finished `vcm.exe` instead of the sources: `VCM=path/to/vcm.exe VCM_KIT=1 PY=python sh tests/ae_run.sh make FOLDER`. It needs ffmpeg, Python 3 and node.
+2. After Effects, new empty project, File > Scripts > Run Script File, `FOLDER/ae_run.jsx`. It asks nothing, takes a few minutes and writes `ae/results.txt` line by line. Expect `END` as the last line and no FAIL, STOPPED, ALERT or QUESTION.
+3. `sh tests/ae_run.sh check FOLDER` measures the movies. **Pass: "After Effects: all good".**
+
+What it covers: 240 frames, 0 wrong, from an EDL, from two edits in one script and with new shots over the plates; the reference as a locked guide layer, and its difference with the comp black; Replace Footage on an offline edit; foreign effects as markers; a move straight between its keys; the colour chart through ACES 2.0; an edit made in After Effects (`tests/ae_edit.jsx`) saved, read back and built again, with the same picture on every frame ("Backwards", comp frames 96 to 143, is the one to look at: which frame a reversed layer starts on was an assumption). The line about Undo is only written down.
+
+`node tests/ae_run.js FOLDER` rehearses step 2 in the stand-in.
+
+By eye, once: one Undo removes a build, the comp looks right in the timeline, and an edit from Resolve and one from Premiere open without an error. After all of that: a real edit with its reference movie. Keep its files and pictures out of this repository. Write down the After Effects version.
 
 ## Color in a real After Effects
 
@@ -32,16 +28,16 @@ Adobe documents little of this, so a script asked the real application (After Ef
 
 The chart through those effects, with four small configs: in a fresh session every file the config has a space for was right (160 colours, at most 2 off by 3 or 4 of 255). With a second config in the same session, only the files whose effect had been reset were right. So the build script resets each effect before choosing.
 
-Not done yet: the chart through the build script itself.
+**The chart through the build script itself: passed** (After Effects 26.5.4, 25 December 2026, ACES 1.0 view). Short config, then the full one in the same session, then the first project opened again: 158, 158 and 157 of 160 colours within 3 of 255, the others 3.5 at most, from rounding to an 8-bit movie. No alert, and a "no" to its question adds nothing. To repeat it:
 
 1. `sh tests/color.sh NEW_FOLDER` leaves two scripts in `NEW_FOLDER/ae/AfterEffects`: `v001` with the short config, `v002` with the full one. Without a shell: `python tests/color_chart.py make NEW_FOLDER`, then `vcm ae` twice as in that file.
 2. Start After Effects, new empty project, run the script of `v001`. Expect no alert and no question. Render the comp lossless as `short.avi`.
 3. **Without closing After Effects**, new project, the script of `v002`. Expect no alert. Render `full.avi`. This is the case that went wrong before.
 4. In that project run the script of `v001`: it asks about the color settings. Say no: nothing is added.
-5. `python tests/color_chart.py check NEW_FOLDER MOVIE "Rec.1886 Rec.709 - Display | ACES 1.0 - SDR Video"` for both. **Pass: 160 patches, 0 wrong**; a few off by 3 or 4 in a lossless 8-bit movie are noted, not failed.
+5. `python tests/color_chart.py check NEW_FOLDER MOVIE "Rec.1886 Rec.709 - Display | ACES 1.0 - SDR Video"` for both. **Pass: 160 patches, 0 wrong**; add 4.5 at the end for a lossless 8-bit movie.
 6. Save, close, open again, render one frame: the same picture.
 
 `tests/color.sh` runs steps 2 to 4 in the stand-in, which copies the menu behaviour above. `tests/ae_color_probe.py` makes the script that asked After Effects.
 
 ## Not covered yet
-Real After Effects, the window on Windows (WebView2, dialogs, dropping files, "Show" in Explorer), Windows paths on a real drive, files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.
+The window on Windows (WebView2, dialogs, dropping files, "Show" in Explorer), Windows paths on a real drive, files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.

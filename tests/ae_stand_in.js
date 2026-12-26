@@ -12,6 +12,7 @@ class Prop {
   setValue(v) { change(); if (this.keys.length) throw Error("setValue on an animated property"); this.value = v; }
   setValueAtTime(t, v) { change(); const k = this.keys.find(k => Math.abs(k.t - t) < 1e-6); if (k) k.v = v; else { this.keys.push({ t, v, type: "linear" }); this.keys.sort((a, b) => a.t - b.t); } }
   keyTime(i) { return this.keys[i - 1].t; }
+  keyValue(i) { return this.keys[i - 1].v; }
   get isTimeVarying() { return this.keys.length > 0; }
   valueAtTime(t, before) { if (typeof before !== "boolean") throw Error("valueAtTime wants two values"); return this.at(t); }
   get dimensionsSeparated() { return false; }
@@ -25,7 +26,7 @@ class Prop {
     return Array.isArray(a.v) ? a.v.map((x, n) => mix(x, b.v[n])) : mix(a.v, b.v);
   }
 }
-class CompItem {} class FootageItem {} class FileSource {} class SolidSource {}
+class PlaceholderSource {} class CompItem {} class FootageItem {} class FileSource {} class SolidSource {}
 const like = (Class, o) => Object.setPrototypeOf(o, Class.prototype);
 // The OpenColorIO effects: menus of numbers that stay those of the first config of the session until the effect is reset.
 let session = null;
@@ -50,13 +51,14 @@ let locked = false; // when set, any change to the project is an error
 const change = () => { if (locked) throw Error("the script changed the project"); return true; };
 const strict = (o, what, at) => new Proxy(o, { set(t, k, v) { change(); t[k] = v; return true; }, get(t, k) { if (at && /^\d+$/.test(String(k))) return at(+k); if (typeof k === "string" && !(k in t)) throw Error(`After Effects ${what} has no "${k}"`); return t[k]; } });
 
-function run(file, exists = () => true, probe = () => ({ width: 640, height: 360, fps: 24, duration: 12.5 }), values = {}) {
+function run(file, exists = () => true, probe = () => ({ width: 640, height: 360, fps: 24, duration: 12.5 }), values = {}, extend = null) {
   const log = { alerts: [], undo: 0, items: [], open: null };
   const item = (o) => {
     change();
     Object.assign(o, { comment: "", parentFolder: null, id: log.items.length + 1 }); for (const k of ["solid", "still"]) if (!(k in o)) o[k] = null;
     if (o.type === "comp") like(CompItem, o);
-    if (o.type === "footage") { like(FootageItem, o); o.footageMissing = !!o.placeholder; Object.defineProperty(o, "frameRate", { get: () => o.still ? 0 : o.fps }); o.mainSource = strict(like(o.placeholder ? class {} : FileSource, { conformFrameRate: 0, nativeFrameRate: o.fps, isStill: !!o.still, missingFootagePath: "", file: o.path && { fsName: o.path } }), "source"); }
+    if (o.type === "footage") { like(FootageItem, o); o.footageMissing = !!o.placeholder; Object.defineProperty(o, "frameRate", { get: () => o.still ? 0 : o.fps }); o.mainSource = strict(like(o.placeholder ? PlaceholderSource : FileSource, { conformFrameRate: 0, nativeFrameRate: o.fps, isStill: !!o.still, missingFootagePath: "", file: o.path && { fsName: o.path } }), "source"); }
+    if (o.type === "footage") o.replace = f => { change(); Object.assign(o, probe(f.path), { path: f.path, placeholder: false }); o.mainSource = strict(like(FileSource, { file: f, isStill: false }), "source"); };
     const i = strict(o, o.type); log.items.push(i); return i; };
   const layerOf = (src, comp) => {
     const tr = { "ADBE Anchor Point": new Prop([src.width / 2, src.height / 2], true), "ADBE Position": new Prop([comp.width / 2, comp.height / 2], true), "ADBE Scale": new Prop([100, 100]), "ADBE Rotate Z": new Prop(0), "ADBE Opacity": new Prop(100) };
@@ -88,9 +90,11 @@ function run(file, exists = () => true, probe = () => ({ width: 640, height: 360
     File: function (p) { this.path = p; this.exists = exists(p); }, ImportOptions: function (f) { this.file = f; this.canImportAs = () => true; }, ImportAsType: { FOOTAGE: 1 },
     KeyframeInterpolationType: { HOLD: "hold", LINEAR: "linear", BEZIER: "bezier" }, CompItem, FootageItem, FileSource, SolidSource,
     BlendingMode: strict(Object.fromEntries("NORMAL DARKEN MULTIPLY LIGHTEN SCREEN ADD OVERLAY SOFT_LIGHT HARD_LIGHT DIFFERENCE SUBTRACT".split(" ").map(n => [n, n])), "BlendingMode"), MarkerValue: function (t) { this.comment = t; }, alert: t => log.alerts.push(t), confirm: t => { log.asked = t; return log.answer !== false; } };
+  world.PlaceholderSource = PlaceholderSource;
   world.File.prototype = { get fsName() { return this.path; }, read() { return fs.readFileSync(this.path, "utf8"); }, open(m) { this.text = ""; this.mode = m; return m === "w" || m === "r"; }, write(t) { this.text += t; return true; }, close() { if (this.mode === "w") fs.writeFileSync(this.path, this.text); } };
   // Another script in the same project, with values it can see.
   log.read = (script, values) => { Object.assign(world, values); locked = true; try { vm.runInContext(fs.readFileSync(script, "utf8"), world); } finally { locked = false; } };
+  if (extend) extend(world, log, project);
   Object.assign(world, values); vm.createContext(world); vm.runInContext(fs.readFileSync(file, "utf8"), world);
   log.again = (script, answer) => { log.answer = answer; vm.runInContext(fs.readFileSync(script, "utf8"), world); };
   log.show = (c, f) => {

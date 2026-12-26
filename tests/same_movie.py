@@ -1,0 +1,16 @@
+"""Compare two movies picture by picture: every frame is cut in 16 x 16 cells, and no cell may differ by more than LIMIT of 255.
+One frame too early or late moves the frame code, which is far more than that.
+Usage: same_movie.py A B LIMIT [FROM-TO frames left out]   or: same_movie.py A black LIMIT"""
+import subprocess, sys
+def cells(movie): return subprocess.run(["ffmpeg", "-v", "error", "-i", movie, "-vf", "format=gray,scale=16:16:flags=area", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, check=True).stdout
+a, b, limit = cells(sys.argv[1]), sys.argv[2], float(sys.argv[3])
+b = bytes(len(a)) if b == "black" else cells(b)
+skip = range(0)
+if len(sys.argv) > 4: x, y = sys.argv[4].split("-"); skip = range(int(x), int(y) + 1)
+n = len(a) // 256; bad = [] if len(a) == len(b) and n else ["lengths"]; worst = 0
+for f in range(min(n, len(b) // 256)):
+    if f in skip: continue
+    d = max(abs(x - y) for x, y in zip(a[f * 256:f * 256 + 256], b[f * 256:f * 256 + 256])); worst = max(worst, d)
+    if d > limit: bad.append(f)
+print(f"{sys.argv[1].replace(chr(92), '/').split('/')[-1]} against {sys.argv[2].replace(chr(92), '/').split('/')[-1]}: {n} and {len(b) // 256} frames, {len(bad)} wrong{' ' + str(bad[:12]) if bad else ''}, worst cell {worst} of 255")
+sys.exit(bool(bad))

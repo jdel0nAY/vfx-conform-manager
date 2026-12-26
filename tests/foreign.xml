@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xmeml>
+<xmeml version="4"><sequence id="s"><name>Foreign effects</name><duration>96</duration><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>
+<timecode><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate><string>01:00:00:00</string><frame>86400</frame></timecode>
+<media><video><format><samplecharacteristics><width>640</width><height>360</height></samplecharacteristics></format><track>
+<clipitem id="a"><name>Glow and a move</name><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate><start>0</start><end>48</end><in>10</in><out>58</out>
+<file id="f1"><name>A001C001_test.mov</name><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate><duration>300</duration><media><video><samplecharacteristics><width>640</width><height>360</height></samplecharacteristics></video></media></file>
+<filter><effect><name>Basic Motion</name><effectid>basic</effectid><effecttype>motion</effecttype><mediatype>video</mediatype>
+<parameter><parameterid>center</parameterid><name>Center</name><value><horiz>0</horiz><vert>0</vert></value>
+<keyframe><when>10</when><value><horiz>-0.4</horiz><vert>-0.3</vert></value></keyframe>
+<keyframe><when>30</when><value><horiz>0.4</horiz><vert>-0.3</vert></value></keyframe>
+<keyframe><when>50</when><value><horiz>0.4</horiz><vert>0.3</vert></value></keyframe></parameter></effect></filter>
+<filter><effect><name>Magic Glow</name><effectid>com.vendor.glow</effectid><effecttype>filter</effecttype><mediatype>video</mediatype></effect></filter></clipitem>
+<clipitem id="b"><name>Crop and Lumetri</name><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate><start>48</start><end>96</end><in>20</in><out>68</out>
+<file id="f2"><name>B002C007_test.mov</name><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate><duration>300</duration><media><video><samplecharacteristics><width>640</width><height>360</height></samplecharacteristics></video></media></file>
+<filter><effect><name>Crop</name><effectid>crop</effectid><effecttype>motion</effecttype><mediatype>video</mediatype><parameter><parameterid>left</parameterid><name>left</name><value>12</value></parameter></effect></filter>
+<filter><effect><name>Lumetri Color</name><effectid>AE.ADBE Lumetri</effectid><effecttype>filter</effecttype><mediatype>video</mediatype></effect></filter></clipitem>
+</track></video></media></sequence></xmeml>
