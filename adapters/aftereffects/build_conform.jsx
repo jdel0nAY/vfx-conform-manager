@@ -1,5 +1,6 @@
 // Builds a conform in After Effects from the data block above it. ES3 only.
-// It adds one folder to the open project and changes nothing that was there before.
+// It adds one folder to the open project and changes nothing that was there before; before it changes
+// the color settings of a project that already has something in it, it asks.
 (function (data) {
     if (!app.project) { app.newProject(); }
 
@@ -38,6 +39,77 @@
             }
         }
         return placeholder(m);
+    }
+
+    // ---- color: each file goes into the linear working space, and one layer on top shows the view ----
+    var INTO = "ADBE OCIO Color Space Transform", VIEW = "ADBE OCIO Display Transform", oldMenu = false, checked = false;
+
+    function text(path) {
+        var f = new File(path), t = null;
+        f.encoding = "UTF-8";
+        if (f.exists && f.open("r")) { t = f.read(); f.close(); }
+        return t;
+    }
+    // False when the person says no.
+    function setColor(c) {
+        var p = app.project, mine = text(c.config), same;
+        if (mine === null) { alert("The color config is not there any more:\n" + c.config + "\n\nNothing was built."); return false; }
+        same = p.colorManagementSystem === 1 && (p.ocioConfigurationFile === c.config || text(p.ocioConfigurationFile) === mine);
+        if (p.items.length && !(same && p.bitsPerChannel === 32) && !confirm("This project has other color settings. Switch it to 32 bit and the OpenColorIO config of this conform?\n\nWhat is already in it may look different. Say no to build nothing, then run this in a new project.")) { return false; }
+        p.bitsPerChannel = 32;
+        if (!same) {
+            p.colorManagementSystem = 1;
+            p.ocioConfigurationFile = new File(c.config).fsName;
+            if (text(p.ocioConfigurationFile) !== mine) { throw new Error("After Effects did not take the color config " + c.config); }
+        }
+        if (p.workingSpace && p.workingSpace !== "None") {
+            problems.push("The project's working space is " + p.workingSpace + ". Set it to None, or colors are converted twice.");
+        }
+        return true;
+    }
+    // A menu shows a space with its family in front: Input/ARRI/ARRI LogC4.
+    function called(entry, name) { return entry === name || entry.slice(-name.length - 1) === "/" + name; }
+    function choose(fx, number, name) {
+        var t = fx.property(fx.matchName + "-000" + number), list = t.propertyParameters, k;
+        for (k = 0; k < list.length; k++) {
+            if (called(list[k], name)) {
+                t.setValue(k + 1);
+                if (t.value !== k + 1) { break; }
+                return;
+            }
+        }
+        throw new Error("After Effects does not offer the color space or view " + name);
+    }
+    // The menus of a config used earlier in this session would give wrong colors without a word.
+    function checkMenu(list) {
+        var k, n, found, count = 0, graded = 0, ours = 0;
+        for (n = 0; n < data.color.names.length; n++) {
+            found = false;
+            for (k = 0; k < list.length && !found; k++) { found = called(list[k], data.color.names[n]); }
+            if (found) { count++; }
+            if (/^Graded /.test(data.color.names[n])) { ours++; }
+        }
+        // Another config of this tool has the same spaces and more.
+        for (k = 0; k < list.length; k++) { if (/^(.*\/)?Graded [^\/]*$/.test(list[k])) { graded++; } }
+        if (count < data.color.names.length || graded !== ours) { oldMenu = true; }
+    }
+    function effect(layer, what, reset) {
+        var fx = layer.property("ADBE Effect Parade").addProperty(what);
+        // After Effects keeps the menus of the first config of the session until an effect is reset.
+        fx.property(reset).setValue(1);
+        return fx;
+    }
+    function convert(layer, space) {
+        var fx = effect(layer, INTO, 3);
+        if (!checked) { checked = true; checkMenu(fx.property(INTO + "-0001").propertyParameters); }
+        choose(fx, 1, space);
+        choose(fx, 2, data.color.linear);
+    }
+    function look(layer) {
+        var fx = effect(layer, VIEW, 5);
+        choose(fx, 1, data.color.linear);
+        choose(fx, 2, data.color.display);
+        choose(fx, 3, data.color.view);
     }
 
     // keys: [[frame, x, y], ...] in comp frames; one key is a plain value.
@@ -89,6 +161,7 @@
         }
         layer.name = l.name;
         layer.comment = l.comment;
+        if (m.space) { convert(layer, m.space); }
         if (l.remap) { retime(layer, l, info); } else if (m.kind !== "solid" && !m.still) { layer.startTime = seconds(l.startFrame, info); }
         layer.inPoint = seconds(l.inFrame, info);
         layer.outPoint = seconds(l.outFrame, info);
@@ -111,6 +184,16 @@
         if (layer.hasAudio) { layer.audioEnabled = false; }
         if (!l.enabled) { layer.enabled = false; }
         return layer;
+    }
+
+    if (data.color && !setColor(data.color)) { return; }
+    function viewLayer(comp, info) {
+        var l = comp.layers.addSolid([1, 1, 1], "VIEW (off: " + data.color.linear + ")", info.width, info.height, 1, seconds(info.frames, info));
+        l.adjustmentLayer = true;
+        // Inside another sequence only the outer one's view counts: a guide layer is left out there.
+        if (info.inside) { l.guideLayer = true; }
+        l.comment = MARK + " view";
+        return l;
     }
 
     app.beginUndoGroup("VFX Conform Manager: " + data.name);
@@ -147,6 +230,9 @@
                     problems.push(info.name + ", " + info.layers[j].name + ": " + e2.toString());
                 }
             }
+            if (data.color) {
+                look(viewLayer(comp, info));
+            }
             comps.push(comp);
             for (j = 0; j < info.items.length; j++) { items[info.items[j]] = comp; }
         }
@@ -159,6 +245,7 @@
             ref = comps[data.references[i].comp].layers.add(ref);
             ref.name = "REFERENCE (guide, off)";
             ref.startTime = seconds(-data.references[i].offset, info);
+            if (data.references[i].space) { convert(ref, data.references[i].space); look(ref); }
             ref.guideLayer = true;
             ref.enabled = false;
             if (ref.hasAudio) { ref.audioEnabled = false; }
@@ -168,6 +255,7 @@
     } finally {
         app.endUndoGroup();
     }
+    if (oldMenu) { problems.unshift("After Effects still lists the color spaces of an earlier config. Colors may be wrong: close After Effects, start it again and build in a new project."); }
     if (problems.length) {
         alert("The conform was built with " + problems.length + " problem(s):\n\n" + problems.slice(0, 15).join("\n") + (problems.length > 15 ? "\n..." : ""));
     }

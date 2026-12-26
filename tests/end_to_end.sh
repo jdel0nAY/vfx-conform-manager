@@ -23,6 +23,7 @@ node tests/ae_stand_in.js "$W"/ae4/AfterEffects/v001/*_build.jsx 2
 # An edit that only exists in After Effects: saved with export_edit.jsx, every frame the same after the trip.
 node tests/ae_export.js save "$W"/ae1/AfterEffects/v001/*_build.jsx "$W/from_ae.xml" > /dev/null
 "$VCM" prep "$W/from_ae.xml" --media "$W/media" --out "$W/back" > /dev/null
+if "$VCM" check "$W/from_ae.xml" | grep -E 'VIEW|OCIO'; then echo "the color setup of the comp came back as effects"; exit 1; fi
 python3 tests/check_movie.py "$W"/back/Prep/v001/*_REF_clean.mp4
 node tests/ae_export.js save tests/ae_edit.jsx "$W/ae_edit.xml" "$W/media" > /dev/null
 "$VCM" ae "$W/ae_edit.xml" --media "$W/media" --out "$W/ae5" > /dev/null

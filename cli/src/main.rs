@@ -29,6 +29,7 @@ together, such as one list per reel.
                    the files' own tags and names decide, and what nobody can tell is reported
   --view VIEW      what to look through (default: Rec.1886 Rec.709, ACES 2.0 SDR), or `off`
   --ocio FILE      the show's own OpenColorIO config instead of the built-in ACES ones
+  --show-all       for `ae`: a config with every color space and view, not only the usual ones
   --prefix TEXT    shot name prefix for prep (default SH)
   --handles N      extra frames expected at each end of a shot (default 8)
 
@@ -70,6 +71,10 @@ fn args() -> Result<Args> {
     let (mut refs, mut shots, mut colors) = (Vec::new(), Vec::new(), Vec::new());
     let mut options = std::collections::HashMap::new();
     while let Some(k) = it.next() {
+        if k == "--show-all" {
+            options.insert("show-all".to_string(), String::new());
+            continue;
+        }
         let name = k.strip_prefix("--").filter(|n| ["seq", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles", "color", "view", "ocio"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
         let value = it.next().ok_or(format!("{k} needs a value"))?;
         match name {
@@ -163,7 +168,7 @@ fn run() -> Result<()> {
     let root = opt("out").map(PathBuf::from).unwrap_or_else(|| job.default_root());
     match a.command.as_str() {
         "ae" => {
-            let w = job.write_ae(&root, &seqs)?;
+            let w = job.write_ae(&root, &seqs, a.options.contains_key("show-all"))?;
             println!("Wrote {}\nIn After Effects: File > Scripts > Run Script File, then pick the .jsx", w.dir.display());
         }
         "prep" => {

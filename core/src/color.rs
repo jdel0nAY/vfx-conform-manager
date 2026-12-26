@@ -57,11 +57,11 @@ type Made = BTreeMap<(String, String), Arc<Chain>>;
 
 /// The configs in use: the built-in ACES 2 and ACES 1 ones together, or the show's own.
 pub struct Library {
-    configs: Vec<Config>,
+    pub(crate) configs: Vec<Config>,
     pub spaces: Vec<Entry>,
     pub views: Vec<Entry>,
-    /// The show's own config, not the built-in ones.
-    own: bool,
+    /// The path of the show's own config; `None` with the built-in ones.
+    pub(crate) own: Option<String>,
     /// Built-in names of spaces, and what the show's config calls them.
     same: HashMap<String, String>,
     /// Making a conversion takes a moment, so each is made once.
@@ -70,7 +70,7 @@ pub struct Library {
 
 impl Library {
     pub fn built_in() -> Result<Library> {
-        BUILT_IN.iter().map(|n| Config::create_from_builtin_config(n)).collect::<std::result::Result<_, _>>().map(|c| Library::new(c, false)).map_err(|e| e.to_string())
+        BUILT_IN.iter().map(|n| Config::create_from_builtin_config(n)).collect::<std::result::Result<_, _>>().map(|c| Library::new(c, None)).map_err(|e| e.to_string())
     }
     pub fn open(path: &str) -> Result<Library> {
         let c = Config::create_from_file(path).map_err(|e| format!("cannot use {}: {e}", file_name(path)))?;
@@ -90,11 +90,12 @@ impl Library {
                 }
             }
         }
-        let mut l = Library::new(vec![c], true);
+        let mut l = Library::new(vec![c], Some(path.into()));
         l.same = same;
         if l.views.len() < 2 { Err(format!("{} has no display to look through", file_name(path))) } else { Ok(l) }
     }
-    fn new(configs: Vec<Config>, own: bool) -> Library {
+    fn new(configs: Vec<Config>, path: Option<String>) -> Library {
+        let own = path.is_some();
         let mut spaces = vec![Entry { id: AS_IS.into(), group: "Already graded", short: true }];
         let mut views = Vec::new();
         let add = |list: &mut Vec<Entry>, id: String, group, short: &[&str]| {
@@ -125,7 +126,7 @@ impl Library {
             spaces.sort_by_key(rank(&SHORT_SPACES));
             views.sort_by_key(rank(&SHORT_VIEWS));
         }
-        Library { configs, spaces, views, own, same: HashMap::new(), made: Mutex::default() }
+        Library { configs, spaces, views, own: path, same: HashMap::new(), made: Mutex::default() }
     }
     pub fn default_view(&self) -> &str {
         &self.views[0].id
@@ -177,7 +178,7 @@ impl Library {
             let v = v.to_lowercase();
             !["pq", "hdr", "hlg", "2100", "2084", "nits", "p3", "dci", "2020", "xyz", "cinema"].iter().any(|w| v.contains(w)) || v.contains("sdr 100 nits (rec.709)")
         };
-        let view = if view == OFF || ordinary(view) { view } else if self.own { &self.views.iter().find(|e| e.id != OFF && ordinary(&e.id))?.id } else if view.contains("ACES 1") { ACES1 } else { ACES2 };
+        let view = if view == OFF || ordinary(view) { view } else if self.own.is_some() { &self.views.iter().find(|e| e.id != OFF && ordinary(&e.id))?.id } else if view.contains("ACES 1") { ACES1 } else { ACES2 };
         let display = view.split(" | ").next().unwrap_or("").to_lowercase();
         Some((view, if display.contains("srgb") { "iec61966-2-1" } else if display.contains("gamma 2.2") { "bt470m" } else { "bt709" }))
     }

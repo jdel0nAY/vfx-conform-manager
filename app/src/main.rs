@@ -214,10 +214,10 @@ fn widen(window: tauri::WebviewWindow, wide: bool) -> Result<()> {
 }
 
 #[tauri::command]
-async fn build_ae(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>) -> Result<Written> {
+async fn build_ae(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, every: bool) -> Result<Written> {
     let w = work(app.clone(), move |job, _| {
         let j = opened(job)?;
-        j.write_ae(&out.unwrap_or_else(|| j.default_root()), &seqs)
+        j.write_ae(&out.unwrap_or_else(|| j.default_root()), &seqs, every)
     })
     .await?;
     remember(&app, &w.file);

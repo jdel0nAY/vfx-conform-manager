@@ -1,5 +1,6 @@
 //! The After Effects script: the edit as data, then the fixed builder in `adapters/aftereffects`.
 use crate::Result;
+use crate::ae_color::AeColor;
 use crate::model::*;
 use craft_timeline::{FrameRate, Tick};
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ pub struct Reference {
 
 /// A script that builds the sequences `seqs`, in one folder called `name`, in the project open in After Effects. Every clip needs a source
 /// time: run [`crate::link::settle_offline`] first.
-pub fn script(edit: &Edit, seqs: &[usize], name: &str, references: &[Reference]) -> Result<String> {
+pub fn script(edit: &Edit, seqs: &[usize], name: &str, references: &[Reference], color: Option<&AeColor>) -> Result<String> {
     let mut order = Vec::new();
     for &seq in seqs {
         nested_first(edit, seq, &mut order, 0)?;
@@ -36,7 +37,7 @@ pub fn script(edit: &Edit, seqs: &[usize], name: &str, references: &[Reference])
                 let file = |m: usize| edit.media[m].link.as_ref().map(|l| (&l.path, l.sequence));
                 let same = file(c.media).and_then(|f| (0..edit.media.len()).find(|m| index[*m].is_some() && file(*m) == Some(f)));
                 let item = index[c.media].or(same.and_then(|m| index[m])).unwrap_or_else(|| {
-                    items.push(item(edit, c.media, s));
+                    items.push(item(edit, c.media, s, color));
                     items.len() - 1
                 });
                 index[c.media] = Some(item);
@@ -49,7 +50,8 @@ pub fn script(edit: &Edit, seqs: &[usize], name: &str, references: &[Reference])
         .into_iter()
         .map(|(n, s, layers)| {
             let own: Vec<usize> = edit.media.iter().zip(&index).filter(|(m, _)| m.kind == MediaKind::Nested(n)).filter_map(|(_, i)| *i).collect();
-            json!({"name": s.name, "width": s.width, "height": s.height, "num": s.rate.num, "den": s.rate.den, "frames": s.duration(), "startFrame": s.start_tc, "items": own, "layers": layers})
+            let inside = order.iter().any(|q| edit.sequences[*q].clips().any(|(_, c)| edit.media[c.media].kind == MediaKind::Nested(n)));
+            json!({"name": s.name, "inside": inside, "width": s.width, "height": s.height, "num": s.rate.num, "den": s.rate.den, "frames": s.duration(), "startFrame": s.start_tc, "items": own, "layers": layers})
         })
         .collect();
     let data = json!({
@@ -57,7 +59,8 @@ pub fn script(edit: &Edit, seqs: &[usize], name: &str, references: &[Reference])
         "main": order.iter().position(|n| Some(n) == seqs.first()),
         "items": items,
         "comps": comps,
-        "references": references.iter().map(|r| json!({"comp": order.iter().position(|n| *n == r.seq), "path": slashes(&r.path), "offset": r.offset})).collect::<Vec<_>>(),
+        "color": color,
+        "references": references.iter().map(|r| json!({"comp": order.iter().position(|n| *n == r.seq), "path": slashes(&r.path), "offset": r.offset, "space": color.and_then(|c| c.movies.get(&r.path))})).collect::<Vec<_>>(),
     });
     // JSON is a valid ES3 literal once everything outside ASCII is escaped.
     let text: String = data.to_string().chars().flat_map(escape).collect();
@@ -97,13 +100,13 @@ fn nested_first(edit: &Edit, seq: usize, order: &mut Vec<usize>, depth: usize) -
     Ok(())
 }
 
-fn item(edit: &Edit, media: usize, s: &Sequence) -> Value {
+fn item(edit: &Edit, media: usize, s: &Sequence, color: Option<&AeColor>) -> Value {
     let m = &edit.media[media];
     let name: String = m.path.as_deref().map(file_name).filter(|n| !n.is_empty()).unwrap_or(&m.name).chars().take(200).collect();
     match &m.kind {
         MediaKind::Nested(_) => return json!({"kind": "comp", "name": name}),
         MediaKind::Black => return json!({"kind": "solid", "name": name, "color": [0, 0, 0]}),
-        MediaKind::Color(c) => return json!({"kind": "solid", "name": name, "color": [c[0], c[1], c[2]]}),
+        MediaKind::Color(c) => return json!({"kind": "solid", "name": name, "color": [c[0], c[1], c[2]], "space": color.map(|c| &c.as_is)}),
         _ => {}
     }
     // A placeholder has to be long enough for every use of the file.
@@ -115,6 +118,7 @@ fn item(edit: &Edit, media: usize, s: &Sequence) -> Value {
         "kind": if m.link.is_some() { "file" } else { "offline" },
         "name": name, "width": w.clamp(4, 30000), "height": h.clamp(4, 30000), "num": rate.num, "den": rate.den,
         "seconds": length.seconds().clamp(0.1, 10800.0), "still": m.still, "comment": "vcm",
+        "space": color.map(|c| m.link.as_ref().and_then(|l| c.files.get(&l.path)).unwrap_or(&c.as_is)),
     });
     if let Some(l) = &m.link {
         v["path"] = json!(slashes(&l.path));

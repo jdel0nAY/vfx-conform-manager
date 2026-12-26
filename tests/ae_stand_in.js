@@ -27,7 +27,25 @@ class Prop {
 }
 class CompItem {} class FootageItem {} class FileSource {} class SolidSource {}
 const like = (Class, o) => Object.setPrototypeOf(o, Class.prototype);
-const group = list => ({ get numProperties() { return list.length; }, property: i => list[i - 1], addProperty(n) { list.push({ name: n, enabled: true }); } });
+// The OpenColorIO effects: menus of numbers that stay those of the first config of the session until the effect is reset.
+let session = null;
+const parse = file => {
+  const t = fs.readFileSync(file, "utf8"), part = t.split(/^(\w+):/m), of = k => { const i = part.indexOf(k); return i < 0 ? "" : part[i + 1]; }, bare = s => s.trim().replace(/^["'](.*)["']$/, "$1");
+  const spaces = ["colorspaces", "display_colorspaces"].flatMap(k => of(k).split(/^ +- !<ColorSpace>/m).slice(1).map(b => { const n = bare(/\bname: *([^\n]*)/.exec(b)[1]), f = /^ *family: *([^\n]*)/m.exec(b); return f && bare(f[1]) ? bare(f[1]) + "/" + n : n; }));
+  const displays = {}; let d = null; for (const l of of("displays").split("\n")) { const a = /^  (\S.*):$/.exec(l), b = /name: ([^,]*),/.exec(l); if (a) displays[d = bare(a[1])] = []; else if (b) displays[d].push(bare(b[1])); }
+  return { spaces: ["scene_linear: ACEScg", "(-", ...spaces], displays };
+};
+const ocio = (what, config) => {
+  if (!config()) throw Error("no OpenColorIO config");
+  if (!session) session = parse(config());
+  let menus = session; const into = what.includes("Space"), v = {}, names = n => into || n === 1 ? menus.spaces : n === 2 ? Object.keys(menus.displays) : menus.displays[Object.keys(menus.displays)[v[2] - 1]];
+  for (const n of into ? [1, 2] : [1, 2, 3]) v[n] = 1;
+  const menu = n => strict({ get propertyParameters() { return names(n); }, get value() { return v[n]; }, setValue(x) { change(); v[n] = x; } }, "menu");
+  // What counts is the number, in the config of the project.
+  const real = n => { const now = parse(config()); return into || n === 1 ? now.spaces[v[n] - 1] : n === 2 ? Object.keys(now.displays)[v[2] - 1] : now.displays[Object.keys(now.displays)[v[2] - 1]][v[3] - 1]; };
+  return { name: what, matchName: what, enabled: true, chosen: () => Object.keys(v).map(n => real(+n)), property(k) { if (k === (into ? 3 : 5)) return { setValue() { change(); menus = parse(config()); } }; const m = /-000(\d)$/.exec(k); if (!m || !(m[1] in v)) throw Error("no property " + k); return menu(+m[1]); } };
+};
+const group = (list, make) => ({ get numProperties() { return list.length; }, property: i => list[i - 1], addProperty(n) { change(); list.push(/^ADBE OCIO/.test(n) ? make(n) : { name: n, matchName: n, enabled: true }); return list[list.length - 1]; } });
 let locked = false; // when set, any change to the project is an error
 const change = () => { if (locked) throw Error("the script changed the project"); return true; };
 const strict = (o, what, at) => new Proxy(o, { set(t, k, v) { change(); t[k] = v; return true; }, get(t, k) { if (at && /^\d+$/.test(String(k))) return at(+k); if (typeof k === "string" && !(k in t)) throw Error(`After Effects ${what} has no "${k}"`); return t[k]; } });
@@ -42,7 +60,7 @@ function run(file, exists = () => true, probe = () => ({ width: 640, height: 360
     const i = strict(o, o.type); log.items.push(i); return i; };
   const layerOf = (src, comp) => {
     const tr = { "ADBE Anchor Point": new Prop([src.width / 2, src.height / 2], true), "ADBE Position": new Prop([comp.width / 2, comp.height / 2], true), "ADBE Scale": new Prop([100, 100]), "ADBE Rotate Z": new Prop(0), "ADBE Opacity": new Prop(100) };
-    const marker = new Prop(null), map = new Prop(0), effects = group([]), masks = group([]); let stretch = 100, remap = false, start = 0, inP = 0, outP = src.duration;
+    const marker = new Prop(null), map = new Prop(0), effects = group([], n => ocio(n, () => project.colorManagementSystem === 1 && project.ocioConfigurationFile)), masks = group([]); let stretch = 100, remap = false, start = 0, inP = 0, outP = src.duration;
     const l = { matchName: "ADBE AV Layer", parent: null, nullLayer: false, adjustmentLayer: false, threeDLayer: false, hasTrackMatte: false, solo: false, hasVideo: true, blendingMode: "NORMAL",
       get stretch() { return stretch; }, set stretch(v) { stretch = v; inP = start; outP = start + src.duration * v / 100; },
       name: src.name, comment: "", source: src, width: src.width, height: src.height, enabled: true, guideLayer: false, locked: false, audioEnabled: true, hasAudio: false, canSetTimeRemapEnabled: !src.solid && !src.still,
@@ -63,20 +81,21 @@ function run(file, exists = () => true, probe = () => ({ width: 640, height: 360
       addNull: d => { const l = layerOf({ name: "Null", width: 100, height: 100, duration: d, solid: [1, 1, 1] }, c); l.nullLayer = true; return l; } }, "layers");
     return item(c);
   };
-  const project = strict({ selection: [], get activeItem() { return log.open; }, items: strict({ get length() { return log.items.length; }, addFolder: name => item({ type: "folder", name }), addComp: comp }, "items", i => log.items[i - 1]),
+  const project = strict({ bitsPerChannel: 8, colorManagementSystem: 0, ocioConfigurationFile: "ACES 1.2", workingSpace: "None", selection: [], get activeItem() { return log.open; }, items: strict({ get length() { return log.items.length; }, addFolder: name => item({ type: "folder", name }), addComp: comp }, "items", i => log.items[i - 1]),
     importPlaceholder(name, width, height, fps, duration) { if (width < 4 || height < 4 || fps < 1 || fps > 99 || !(duration > 0 && duration <= 10800)) throw Error(`bad placeholder ${width}x${height} ${fps} ${duration}`); return item({ type: "footage", name, width, height, fps, duration, placeholder: true }); },
     importFile(o) { const p = probe(o.file.path); return item({ type: "footage", name: o.file.path.split("/").pop(), path: o.file.path, ...p, sequence: !!o.sequence }); } }, "project");
   const world = { app: strict({ project, newProject() {}, beginUndoGroup() { log.undo++; }, endUndoGroup() { log.undo += 100; } }, "app"),
     File: function (p) { this.path = p; this.exists = exists(p); }, ImportOptions: function (f) { this.file = f; this.canImportAs = () => true; }, ImportAsType: { FOOTAGE: 1 },
     KeyframeInterpolationType: { HOLD: "hold", LINEAR: "linear", BEZIER: "bezier" }, CompItem, FootageItem, FileSource, SolidSource,
-    BlendingMode: strict(Object.fromEntries("NORMAL DARKEN MULTIPLY LIGHTEN SCREEN ADD OVERLAY SOFT_LIGHT HARD_LIGHT DIFFERENCE SUBTRACT".split(" ").map(n => [n, n])), "BlendingMode"), MarkerValue: function (t) { this.comment = t; }, alert: t => log.alerts.push(t) };
-  world.File.prototype = { get fsName() { return this.path; }, open(m) { this.text = ""; return m === "w"; }, write(t) { this.text += t; return true; }, close() { fs.writeFileSync(this.path, this.text); } };
+    BlendingMode: strict(Object.fromEntries("NORMAL DARKEN MULTIPLY LIGHTEN SCREEN ADD OVERLAY SOFT_LIGHT HARD_LIGHT DIFFERENCE SUBTRACT".split(" ").map(n => [n, n])), "BlendingMode"), MarkerValue: function (t) { this.comment = t; }, alert: t => log.alerts.push(t), confirm: t => { log.asked = t; return log.answer !== false; } };
+  world.File.prototype = { get fsName() { return this.path; }, read() { return fs.readFileSync(this.path, "utf8"); }, open(m) { this.text = ""; this.mode = m; return m === "w" || m === "r"; }, write(t) { this.text += t; return true; }, close() { if (this.mode === "w") fs.writeFileSync(this.path, this.text); } };
   // Another script in the same project, with values it can see.
   log.read = (script, values) => { Object.assign(world, values); locked = true; try { vm.runInContext(fs.readFileSync(script, "utf8"), world); } finally { locked = false; } };
   Object.assign(world, values); vm.createContext(world); vm.runInContext(fs.readFileSync(file, "utf8"), world);
+  log.again = (script, answer) => { log.answer = answer; vm.runInContext(fs.readFileSync(script, "utf8"), world); };
   log.show = (c, f) => {
     const t = (f + 1e-7) / c.fps;
-    for (const l of c.stack) if (l.enabled && !l.guideLayer && !l.nullLayer && t >= Math.min(l.inPoint, l.outPoint) - 1e-9 && t < Math.max(l.inPoint, l.outPoint) - 1e-9) {
+    for (const l of c.stack) if (l.enabled && !l.adjustmentLayer && !l.guideLayer && !l.nullLayer && t >= Math.min(l.inPoint, l.outPoint) - 1e-9 && t < Math.max(l.inPoint, l.outPoint) - 1e-9) {
       if (l.source.type === "comp") { const r = log.show(l.source, Math.floor(l.sourceTime(t) * c.fps + 1e-3)); if (r) return r; continue; }
       return { name: l.source.name, frame: Math.floor(l.sourceTime(t) * l.source.fps + 1e-4), opacity: l.transform["ADBE Opacity"].at(t) };
     }
@@ -84,7 +103,7 @@ function run(file, exists = () => true, probe = () => ({ width: 640, height: 360
   };
   return log;
 }
-module.exports = { run };
+module.exports = { run, newSession: () => session = null };
 
 if (require.main === module) {
   const log = run(process.argv[2]), runs = JSON.parse(fs.readFileSync(process.env.VCM_RUNS || __dirname + "/truth.json")).runs;

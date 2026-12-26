@@ -194,6 +194,13 @@ colorspaces:
     c.choose("/f/a.mov", Some("ARRI LogC4")).unwrap();
     assert_eq!(c.set_config(Some(&file.to_string_lossy())).unwrap().len(), 1);
     std::fs::remove_file(&file).unwrap();
+    // After Effects gets a copy that finds its files, with the inverse of each view added; everything is in the short list.
+    let a = c.library.for_after_effects(false).unwrap();
+    assert_eq!((a.kind, a.linear.as_str(), a.space("Monitor | Show")), ("show", "ACES - ACEScg", Some("Graded Monitor - Show")));
+    let made = ocio::Config::create_from_str(&a.text).unwrap();
+    assert!(made.search_path_by_index(0).starts_with(&*std::env::temp_dir().to_string_lossy().replace('\\', "/").trim_end_matches('/')), "{}", made.search_path());
+    let as_is = through(&made, "Graded Monitor - Show", &a.linear, "Monitor | Show", [0.5, 0.2, 0.7]);
+    assert!([0.5, 0.2, 0.7].iter().zip(as_is).all(|(x, y)| (x - y).abs() < 1e-3), "{as_is:?}");
     let exr = tagged("linear", "ap1", &[]);
     assert_eq!(c.reading("/f/a.exr", &exr, false).space.as_deref(), Some("ACES - ACEScg"));
     assert_eq!(c.reading("/f/a.1.exr", &tagged("", "", &[]), false).hint.as_deref(), Some("ACES - ACEScg"));
@@ -204,4 +211,64 @@ colorspaces:
     let mut p = [0.25, 0.25, 0.25, 1.0];
     c.library.chain("ACES - ACEScg", "Monitor | Show").unwrap().unwrap().apply(&mut p);
     assert!((p[0] - 0.5).abs() < 1e-3, "{p:?}");
+}
+
+/// One colour through the config for After Effects, the way the script uses it: into the working space, then the view.
+fn through(c: &ocio::Config, space: &str, linear: &str, view: &str, rgb: [f32; 3]) -> [f32; 3] {
+    let mut p = [rgb[0], rgb[1], rgb[2], 1.0];
+    c.get_processor(space, linear).unwrap().default_cpu_processor().apply_rgba_slice(&mut p);
+    let (display, view) = view.split_once(" | ").unwrap();
+    let t = ocio::DisplayViewTransform { src: linear.into(), display: display.into(), view: view.into(), ..Default::default() };
+    c.get_processor_for_transform(&ocio::Transform::DisplayView(t), ocio::TransformDirection::Forward).unwrap().default_cpu_processor().apply_rgba_slice(&mut p);
+    [p[0], p[1], p[2]]
+}
+
+#[test]
+fn the_after_effects_config_gives_the_colours_of_the_viewer() {
+    let l = Library::built_in().unwrap();
+    for every in [false, true] {
+        let a = l.for_after_effects(every).unwrap();
+        assert_eq!(a.text, l.for_after_effects(every).unwrap().text, "the same file every time");
+        assert!(a.names.iter().all(|n| !n.contains(['|', '/'])), "After Effects splits its menus there");
+        let c = ocio::Config::create_from_str(&a.text).unwrap();
+        let offered: Vec<&Entry> = l.spaces.iter().filter(|e| e.id != AS_IS && l.offers(&e.id, every)).collect();
+        println!("{} config: {} spaces, {} bytes", a.kind, a.names.len(), a.text.len());
+        for e in offered.iter().filter(|e| !a.data(&e.id)) {
+            let name = a.space(&e.id).unwrap_or_else(|| panic!("{} is missing", e.id));
+            let mut want = [0.3, 0.4, 0.2, 1.0];
+            if let Some(x) = l.chain(&e.id, ACES1).unwrap() { x.apply(&mut want) }
+            let got = through(&c, name, &a.linear, ACES1, [0.3, 0.4, 0.2]);
+            assert!((0..3).all(|i| (got[i].max(0.0) - want[i].max(0.0)).abs() < 0.002), "{} {got:?} should be {want:?}", e.id);
+        }
+        for v in l.views.iter().filter(|v| v.id != OFF && l.offers(&v.id, every)) {
+            let mut want = [0.18, 0.3, 0.1, 1.0];
+            if let Some(x) = l.chain("ACEScg", &v.id).unwrap() { x.apply(&mut want) }
+            let got = through(&c, "ACEScg", &a.linear, &v.id, [0.18, 0.3, 0.1]);
+            assert!((0..3).all(|i| (got[i].max(0.0) - want[i].max(0.0)).abs() < 0.002), "{} {got:?} should be {want:?}", v.id);
+            // What already looks right comes back untouched.
+            let back = through(&c, a.space(&v.id).unwrap(), &a.linear, &v.id, [0.4, 0.35, 0.3]);
+            assert!([0.4, 0.35, 0.3].iter().zip(back).all(|(x, y)| (x - y).abs() < 0.01), "{} as it is: {back:?}", v.id);
+        }
+        // The official values.
+        let mut rows = 0;
+        for line in include_str!("fixtures/color_truth.csv").lines() {
+            let f: Vec<&str> = line.split(';').collect();
+            let n: Vec<f32> = f[2..].iter().map(|x| x.parse().unwrap()).collect();
+            let (mut rgb, mut want) = ([n[0], n[1], n[2]], [n[3], n[4], n[5], 1.0]);
+            // A graded file holds 0 to 1. Where the table goes further the viewer is the measure.
+            if graded(f[0]) && rgb.iter().any(|x| !(0.0..=1.0).contains(x)) {
+                rgb = rgb.map(|x| x.clamp(0.0, 1.0));
+                want = [rgb[0], rgb[1], rgb[2], 1.0];
+                l.chain(f[0], f[1]).unwrap().unwrap().apply(&mut want);
+            }
+            let got = through(&c, a.space(f[0]).unwrap(), &a.linear, f[1], rgb);
+            assert!((0..3).all(|i| (got[i].clamp(0.0, 1.0) - want[i].clamp(0.0, 1.0)).abs() < 0.002), "{} to {}: {got:?} should be {want:?}", f[0], f[1]);
+            rows += 1;
+        }
+        assert_eq!(rows, 320);
+    }
+    // Bare numbers are shown as they are.
+    let full = l.for_after_effects(true).unwrap();
+    assert!(full.data("Raw") && !full.data("ACEScg") && l.chain("Raw", ACES1).unwrap().is_some_and(|x| { let mut p = [0.3, 0.4, 0.2, 1.0]; x.apply(&mut p); p == [0.3, 0.4, 0.2, 1.0] }));
+    assert!(!l.offers("Linear D-Gamut", false) && l.offers("Linear D-Gamut", true));
 }

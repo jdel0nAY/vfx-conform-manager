@@ -132,7 +132,9 @@
     }
     function effects(layer) {
         var list = [], group = layer.property("ADBE Effect Parade"), i;
-        for (i = 1; group && i <= group.numProperties; i++) { if (group.property(i).enabled) { list.push(group.property(i).name); } }
+        // The color setup of a comp this tool built is made again from the files.
+        function ours(e) { return /^vcm/.test(layer.comment) && /^ADBE OCIO (Color Space|Display) Transform$/.test(e.matchName); }
+        for (i = 1; group && i <= group.numProperties; i++) { if (group.property(i).enabled && !ours(group.property(i))) { list.push(group.property(i).name); } }
         group = layer.property("ADBE Mask Parade");
         if (group && group.numProperties) { list.push("Mask"); }
         if (layer.hasTrackMatte) { list.push("Track matte"); }

@@ -149,7 +149,7 @@ fn offline_timecode_only_media_gets_a_usable_placeholder() {
     assert_eq!(link::settle_offline(&mut e).len(), 1);
     let c = &e.sequences[0].tracks[0].clips;
     assert_eq!((frame(&e, &c[0], 0), frame(&e, &c[1], 48)), (0, 240));
-    let js = ae::script(&e, &[0], "x", &[]).unwrap();
+    let js = ae::script(&e, &[0], "x", &[], None).unwrap();
     assert!(js.is_ascii() && js.contains("\\u00e9 \\\"q\\\""));
 }
 
@@ -167,6 +167,9 @@ fn a_shot_under_something_see_through_is_kept() {
     let e = edit(vec![s, seq("N", vec![vec![clip(0, 5, 8, 0)]])], vec![linked("a.mov", 1920, 1080, false), linked("alpha.mov", 1920, 1080, true), nest, linked("tall.mov", 1080, 1920, false), media("offline.mov", false)]);
     let (p, _) = prep::prepare(&e, 0, &Default::default());
     assert_eq!(p.sequences[0].tracks[0].clips.iter().filter(|c| c.media == 0).count(), 4);
+    // In After Effects only the outer comp's view may count.
+    let js = ae::script(&e, &[0], "x", &[], None).unwrap();
+    assert!(js.contains(r#""inside":true,"#) && js.contains(r#""inside":false,"#), "nested comps are marked");
 }
 
 #[test]
@@ -297,7 +300,7 @@ fn the_window_and_the_command_line_get_the_same_facts() {
     let a = j.write_prep(&dir.join("o"), &[0], &Default::default(), &stop).unwrap();
     let b = j.write_prep(&dir.join("o"), &[0], &Default::default(), &stop).unwrap();
     assert!(a.dir.ends_with("v001") && b.dir.ends_with("v002") && a.dir.join("cut_1_v001_V1.edl").exists());
-    assert!(j.write_ae(&dir.join("o"), &[0]).unwrap().file.exists());
+    assert!(j.write_ae(&dir.join("o"), &[0], false).unwrap().file.exists());
     assert_eq!(std::fs::read(dir.join("o/_received/cut 1.edl")).unwrap(), std::fs::read(&file).unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -320,9 +323,9 @@ fn several_lists_and_sequences_go_out_together() {
     let go = |_: i64, _: i64| true;
     let p = j.write_prep(&dir.join("o"), &[0, 1], &Default::default(), &go).unwrap();
     assert!(p.dir.join("Reel_1/Reel_1_v001_V1.edl").exists() && p.dir.join("Reel_2/Reel_2_v001_shots.csv").exists());
-    let a = std::fs::read_to_string(j.write_ae(&dir.join("o"), &[0, 1]).unwrap().file).unwrap();
+    let a = std::fs::read_to_string(j.write_ae(&dir.join("o"), &[0, 1], false).unwrap().file).unwrap();
     assert!(a.contains("\"name\":\"Reel_1\"") && a.contains("\"name\":\"Reel_2\""));
-    assert!(j.write_ae(&dir.join("o"), &[]).is_err() && j.write_ae(&dir.join("o"), &[7]).is_err());
+    assert!(j.write_ae(&dir.join("o"), &[], false).is_err() && j.write_ae(&dir.join("o"), &[7], false).is_err());
     assert!(dir.join("o/_received/Reel_1.edl").exists() && dir.join("o/_received/Reel_2.edl").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

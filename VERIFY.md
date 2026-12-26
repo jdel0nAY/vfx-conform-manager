@@ -28,16 +28,20 @@ Evidence: the check output, one screenshot of the timeline, the version number.
 
 ## Color in a real After Effects
 
-Adobe documents little of this, so a script asks the real application. First answers, After Effects 26.5 on Windows: a script can turn on OpenColorIO, choose a config file and set 32 bit. It cannot set the working space to `ACEScg` by that name, and there is no setting for the space of one file. The effects "OCIO Color Space Transform" and "OCIO Display Transform" do list every space and view of the config by name, but their menus stay those of the first config used since After Effects was started.
+Adobe documents little of this, so a script asked the real application (After Effects 26.5 on Windows). A script can turn on OpenColorIO, choose a config file and set 32 bit. It cannot set the working space to `ACEScg` by that name, and there is no setting for the space of one file. The effects "OCIO Color Space Transform" and "OCIO Display Transform" list every space and view by name but keep a number, and their menus stay those of the first config used since After Effects was started, until the effect's own Reset is pressed.
 
-Not done yet: the chart through those effects.
+The chart through those effects, with four small configs: in a fresh session every file the config has a space for was right (160 colours, at most 2 off by 3 or 4 of 255). With a second config in the same session, only the files whose effect had been reset were right. So the build script resets each effect before choosing.
 
-1. `python tests/color_chart.py make NEW_FOLDER` (needs ffmpeg).
-2. Start After Effects, new empty project. File > Scripts > Run Script File, pick `tests/ae_color_probe.jsx`, then that folder. It writes `ae_effects_1`: `probe.txt`, four small configs, a project and a movie for each.
-3. Start After Effects again and run it with only the last config (`PROBE_ONLY = [4]` before the script). It writes `ae_effects_2`.
-4. `python tests/color_chart.py check NEW_FOLDER MOVIE VIEW` for each movie. Pass: nothing wrong except in the files `probe.txt` says the config has no space for.
+Not done yet: the chart through the build script itself.
 
-`tests/ae_color_probe.py` makes the script again. It checks each config against the official values first.
+1. `sh tests/color.sh NEW_FOLDER` leaves two scripts in `NEW_FOLDER/ae/AfterEffects`: `v001` with the short config, `v002` with the full one. Without a shell: `python tests/color_chart.py make NEW_FOLDER`, then `vcm ae` twice as in that file.
+2. Start After Effects, new empty project, run the script of `v001`. Expect no alert and no question. Render the comp lossless as `short.avi`.
+3. **Without closing After Effects**, new project, the script of `v002`. Expect no alert. Render `full.avi`. This is the case that went wrong before.
+4. In that project run the script of `v001`: it asks about the color settings. Say no: nothing is added.
+5. `python tests/color_chart.py check NEW_FOLDER MOVIE "Rec.1886 Rec.709 - Display | ACES 1.0 - SDR Video"` for both. **Pass: 160 patches, 0 wrong**; a few off by 3 or 4 in a lossless 8-bit movie are noted, not failed.
+6. Save, close, open again, render one frame: the same picture.
+
+`tests/color.sh` runs steps 2 to 4 in the stand-in, which copies the menu behaviour above. `tests/ae_color_probe.py` makes the script that asked After Effects.
 
 ## Not covered yet
 Real After Effects, the window on Windows (WebView2, dialogs, dropping files, "Show" in Explorer), Windows paths on a real drive, files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.

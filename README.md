@@ -27,6 +27,7 @@ A file with several sequences, or several files dropped together (one list per r
 - ACES 2.0 and ACES 1.x are built in. Every display and view is there as something to look through, and as an inverse for pictures that are already graded for it (`Rec.1886 Rec.709 - Display | ACES 1.0 - SDR Video`). The menus show the usual ones; tick **Show all** for the rest.
 - A show's own OpenColorIO config (`.ocio`, `.ocioz`) can be used instead.
 - A graded Rec.709 or sRGB file stays exactly as it is. Source files are never changed.
+- **After Effects** is set up the same way, with the original files: 32 bit, OpenColorIO, one effect per clip into ACEScg, and the view on a layer on top. Switch that layer off to render ACEScg. The config goes next to the script and has the short list; with **Show all** ticked it has everything. A clip in a space outside the short list is named, and nothing is built until you tick it.
 
 Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: every push is built and tested on Windows, but the window has only been used on Linux so far, and nothing has run in a real After Effects yet.
 
@@ -39,6 +40,7 @@ vcm ae    cut.xml --media D:\job\footage --ref cut_ref.mov
 vcm prep  cut.xml --media D:\job\footage
 vcm prep  cut.xml --media D:\job\footage --color "D:\job\footage\b_cam=ARRI LogC4"
 vcm colors LogC
+vcm ae    cut.xml --media D:\job\footage --show-all
 vcm ae    cut.xml --media D:\job\footage --shots D:\job\comps --shots D:\job\grade
 vcm prep  R1.edl R2.edl R3.edl --media D:\job\footage --ref R1.mov --ref R2.mov --ref R3.mov
 ```
@@ -47,7 +49,7 @@ Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and Op
 
 **prep** writes `EDITNAME_conform/Prep/v001/`: one EDL per track, one XML, a shot list with handles, a clean reference movie and one with the data in bars added above and below the picture.
 
-**ae** writes a script to run in After Effects. It adds one folder to the open project, in one undo step.
+**ae** writes a script to run in After Effects. It adds one folder to the open project, in one undo step. If the project already holds something and has other color settings, it asks first.
 
 ## An edit that only exists in After Effects
 Select its comp in the Project panel, then File > Scripts > Run Script File, and pick `adapters/aftereffects/export_edit.jsx`. It saves the cut as Final Cut XML, which opens here. The project is only read, not changed.
@@ -68,7 +70,9 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 - A reference built from footage has no sound, repositions or effects. Give the editor's movie to keep them.
 - The viewer shows layers, moves, dissolves and nests, but not effects or blend modes, and it has no sound.
 - New shots are found for a list with its own shot names, or by the original's file name. A folder name alone (`SH010/comp.0001.exr`) is not used; map those by hand.
-- Color covers the viewer and the reference movies. After Effects gets the files as they are, so set their color there; the check lists which.
+- The color setup in After Effects needs a version with OpenColorIO 2.5 (tested: 26.5). Its layers mix in linear light, so dissolves and soft edges look a little different from the viewer and the editor's movie.
+- Do not switch an open After Effects project to another config by hand: its effects remember a number in a menu, not a name.
+- A show's config packed as `.ocioz` has to be unpacked before building for After Effects.
 - Reference movies are 8-bit Rec.709 or sRGB. With an HDR or cinema view they are made through ACES SDR for Rec.1886, and the report says so. A config with only HDR or cinema views gets a warning in the report instead.
 - Converting is exact, not a lookup table, so it is slow: HD log footage through ACES 2.0 took about 0.3 seconds a frame on 4 cores, against 0.03 for Rec.709.
 - A log clip that carries only a Rec.709 tag, with no camera note and nothing in its name, cannot be told from a graded one. The panel then says "Rec.709 tag in the file": look at the picture.

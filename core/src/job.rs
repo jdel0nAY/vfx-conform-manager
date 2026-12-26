@@ -4,6 +4,7 @@ use crate::preflight::{Flag, Level, fps};
 use crate::refcheck::{self, Bars, CutState, RefReport};
 use crate::*;
 use serde::Serialize;
+use crate::ae_color::AeColor;
 use crate::color::{self, Color, Entry, Reading};
 use crate::develop::Looks;
 use crate::screen::Screen;
@@ -410,7 +411,7 @@ impl Job {
                 let names = list.iter().take(8).map(|(p, s)| format!("{} in {s}", file_name(p))).collect::<Vec<_>>().join("\n");
                 let (n, one) = (list.len(), list.len() == 1);
                 let what = match kind { "graded" | "other" => format!("{n} file{} converted", if one { " is" } else { "s are" }), k => format!("{n} file{} {k}", if one { " is" } else { "s are" }) };
-                say(Level::WillChange, what, format!("Converted in the viewer and the reference movies. After Effects gets the files as they are: set their color there\n{names}{}", if n > 8 { "\n..." } else { "" }));
+                say(Level::WillChange, what, format!("{}\n{names}{}", if self.color.view == color::OFF { "The view is off, so nothing is converted, in After Effects neither" } else { "Converted in the viewer, the reference movies and After Effects" }, if n > 8 { "\n..." } else { "" }));
             }
             if let Some((path, _, _, r)) = self.movies.get(&seq).and_then(|m| files.iter().find(|f| f.0 == m.path)).filter(|f| f.3.space.is_none()) {
                 say(Level::WillChange, format!("Color unknown: the reference movie {}, {}", file_name(path), r.why), "Shown and copied as it is until you say what it is".into());
@@ -592,9 +593,45 @@ impl Job {
         self.facts[seq].cuts.as_ref().map_or(0, |r| (self.edit.sequences[seq].duration() - (r.movie_frames - r.offset)).max(0))
     }
 
-    /// One script that builds the sequences `seqs` in After Effects.
-    pub fn write_ae(&self, root: &Path, seqs: &[usize]) -> Result<Written> {
+    /// The color setup for After Effects and the text of its config; `None` when the view converts nothing.
+    /// `every` is the "Show all" tick: without it only the short list is there, and what is outside it is named.
+    fn ae_color(&self, seqs: &[usize], every: bool) -> Result<Option<(AeColor, String, &'static str)>> {
+        let (library, view) = (&self.color.library, &self.color.view);
+        let Some((display, look)) = view.split_once(" | ") else { return Ok(None) };
+        let shown: Vec<&str> = seqs.iter().flat_map(|i| self.shown_files(*i)).collect();
+        let used: Vec<(&str, bool, String)> = self.color_files().into_iter().filter(|(p, _, _, _)| shown.contains(p) || seqs.iter().any(|i| self.movies.get(i).is_some_and(|m| m.path == *p))).filter_map(|(p, _, movie, r)| Some((p, movie, r.space.filter(|s| s != color::AS_IS)?))).collect();
+        let mut missing: Vec<String> = Vec::new();
+        if !library.offers(view, every) {
+            missing.push(format!("the view {view}"));
+        }
+        for (path, _, space) in used.iter().filter(|u| !library.offers(&u.2, every)) {
+            let clip = self.edit.sequences.iter().flat_map(|s| s.clips()).map(|(_, c)| c).find(|c| self.edit.media[c.media].link.as_ref().is_some_and(|l| l.path == *path));
+            missing.push(format!("{} in {space}", clip.map_or(file_name(path), |c| c.shot.as_deref().unwrap_or(&c.name))));
+        }
+        if !missing.is_empty() {
+            missing.dedup();
+            let more = missing.len().saturating_sub(5);
+            return Err(format!("tick \"Show all\" under Color (vcm: --show-all) and build again. Not in the short list: {}{}", missing[..missing.len() - more].join("; "), if more > 0 { format!("; and {more} more") } else { String::new() }));
+        }
+        let made = library.for_after_effects(every)?;
+        let name = |id: &str| made.space(id).map(str::to_string).ok_or(format!("the config for After Effects has no {id}"));
+        let (mut files, mut movies) = (BTreeMap::new(), BTreeMap::new());
+        for (path, movie, space) in &used {
+            let into = if *movie { &mut movies } else { &mut files };
+            // Through a raw view every file shows its bare numbers, whatever it is.
+            if space != view && !made.data(space) && made.space(view) != Some(&made.linear) {
+                into.insert(absolute(Path::new(path))?, name(space)?);
+            }
+        }
+        // A reference movie that is also a clip is converted in both places.
+        movies.extend(files.clone());
+        Ok(Some((AeColor { config: String::new(), names: made.names.clone(), linear: made.linear.clone(), display: display.into(), view: look.into(), files, as_is: name(view)?, movies }, made.text, made.kind)))
+    }
+
+    /// One script that builds the sequences `seqs` in After Effects. `every`: with all colour spaces, not the short list.
+    pub fn write_ae(&self, root: &Path, seqs: &[usize], every: bool) -> Result<Written> {
         self.chosen(seqs)?;
+        let mut color = self.ae_color(seqs, every)?;
         let mut edit = (*self.edit).clone();
         for l in edit.media.iter_mut().filter_map(|m| m.link.as_mut()) {
             l.path = absolute(Path::new(&l.path))?;
@@ -602,9 +639,17 @@ impl Job {
         let references = seqs.iter().filter_map(|i| Some((*i, self.movies.get(i)?))).map(|(seq, m)| absolute(Path::new(&m.path)).map(|path| ae::Reference { seq, path, offset: self.offset(seq) })).collect::<Result<Vec<_>>>()?;
         let one = seqs.len() == 1;
         let name = if one { self.title(seqs[0]) } else { self.name() };
-        let script = ae::script(&edit, seqs, if one { &edit.sequences[seqs[0]].name } else { &name }, &references)?;
+        let title = if one { &edit.sequences[seqs[0]].name } else { &name };
+        // Anything wrong shows before a folder is made.
+        ae::script(&edit, seqs, title, &references, None)?;
         self.keep_received(root)?;
         let (dir, version) = next_version(&root.join("AfterEffects"))?;
+        if let Some((color, text, kind)) = &mut color {
+            let config = dir.join(format!("color_{kind}.ocio"));
+            write_new(&config, text)?;
+            color.config = absolute(&config)?.replace('\\', "/");
+        }
+        let script = ae::script(&edit, seqs, title, &references, color.as_ref().map(|c| &c.0))?;
         let file = dir.join(format!("{name}_{version}_build.jsx"));
         write_new(&file, &script)?;
         write_new(&dir.join(format!("{name}_{version}_check.txt")), &seqs.iter().map(|i| self.report(*i)).collect::<Vec<_>>().join("\n\n"))?;

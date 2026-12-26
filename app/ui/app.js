@@ -532,7 +532,7 @@ $("out").onclick = async () => { const [p] = await call("pick", { what: "folder"
 $("more").onclick = e => { const o = $("options"); o.hidden = !o.hidden; e.currentTarget.setAttribute("aria-expanded", !o.hidden); };
 const chosen = () => [...ticks].sort((a, b) => a - b);
 const wrote = (r, text) => r && status(text.replace("#", r.version), "done", "Show", () => call("show_last").catch(e => status("Could not open the folder: " + e, "bad", "Close", () => status(""))));
-$("ae").onclick = async () => wrote(await run("Writing the script", "build_ae", { seqs: chosen(), out }), "Script # is ready. In After Effects: File > Scripts > Run Script File.");
+$("ae").onclick = async () => wrote(await run("Writing the script", "build_ae", { seqs: chosen(), out, every }), "Script # is ready. In After Effects: File > Scripts > Run Script File.");
 $("prep").onclick = async () => wrote(await run("Making the package and reference movies", "build_prep", { seqs: chosen(), out, prefix: $("prefix").value || "SH", handles: +$("handles").value || 0 }, true), "Package # is ready.");
 
 // ---- drops: an edit opens, a movie is the reference, a folder is the footage and the next one new shots ----
