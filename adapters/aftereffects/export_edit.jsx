@@ -198,8 +198,10 @@
         for (i = comp.numLayers; i >= 1; i--) {
             layer = comp.layer(i);
             if (!layer.hasVideo || layer.nullLayer || layer.matchName === "ADBE Camera Layer" || layer.matchName === "ADBE Light Layer") { continue; }
-            from = Math.max(0, Math.round(Math.min(layer.inPoint, layer.outPoint) * r.fps));
-            to = Math.min(total, Math.round(Math.max(layer.inPoint, layer.outPoint) * r.fps));
+            from = Math.round(layer.inPoint * r.fps); to = Math.round(layer.outPoint * r.fps);
+            // Backwards, out comes first and is not shown itself (After Effects 26.5). Its own Time-Reverse Layer puts both a hair before the frame.
+            if (layer.stretch < 0) { from = Math.floor(layer.outPoint * r.fps + 0.001) + 1; to = Math.ceil(layer.inPoint * r.fps - 0.001); }
+            from = Math.max(0, from); to = Math.min(total, to);
             if (to <= from) { continue; }
             c = clip(layer, comp, r, from, to, layer.enabled && !layer.guideLayer && (!solo || layer.solo));
             if (!c) { continue; }

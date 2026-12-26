@@ -16,13 +16,15 @@ Everything that can be asked without a person runs in one go. Two machines are f
 2. After Effects, new empty project, File > Scripts > Run Script File, `FOLDER/ae_run.jsx`. It asks nothing, takes a few minutes and writes `ae/results.txt` line by line. Expect `END` as the last line and no FAIL, STOPPED, ALERT or QUESTION.
 3. `sh tests/ae_run.sh check FOLDER` measures the movies. **Pass: "After Effects: all good".**
 
-What it covers: 240 frames, 0 wrong, from an EDL, from two edits in one script and with new shots over the plates; the reference as a locked guide layer, and its difference with the comp black; Replace Footage on an offline edit; foreign effects as markers; a move straight between its keys; the colour chart through ACES 2.0; an edit made in After Effects (`tests/ae_edit.jsx`) saved, read back and built again, with the same picture on every frame ("Backwards", comp frames 96 to 143, is the one to look at: which frame a reversed layer starts on was an assumption). The line about Undo is only written down.
+What it covers: 240 frames, 0 wrong, from an EDL, from two edits in one script and with new shots over the plates; the reference as a locked guide layer, and its difference with the comp black; Replace Footage on an offline edit; foreign effects as markers; a move straight between its keys; the colour chart through ACES 2.0; an edit made in After Effects (`tests/ae_edit.jsx`) saved, read back and built again, with the same picture on every frame ("Backwards", comp frames 96 to 143, is the one to look at). The line about Undo is only written down.
 
 `node tests/ae_run.js FOLDER` rehearses step 2 in the stand-in.
 
 **Run on 26 December 2026, After Effects 26.5.4:** every scripted check passed; one Undo removed a whole build; all four conform movies had 240 frames, 0 wrong, and the difference with the reference was black (1 of 255 at most). Three measurements failed and are being looked at:
 - 5 of 160 colors, in two files that name their YUV matrix in the container but not in their frames. After Effects reads an SD-sized file like that as BT.601 (computing it that way gives its numbers to within 2 of 255). The chart is HD since then, to see what it does with real sizes.
-- The comp of `ae_edit.jsx` rendered mostly black in After Effects itself, which failed both comparisons with it: the test script had swapped in and out on most layers. Fixed since, not yet run again. The backwards layer there showed from comp frame 97, one frame later than assumed; being checked.
+- The comp of `ae_edit.jsx` rendered mostly black in After Effects itself, which failed both comparisons with it: the test script had swapped in and out on most layers. Fixed since, not yet run again.
+
+Backwards layers, measured the same day: After Effects' own Time-Reverse Layer puts in and out 0.008 frames early (in 39.992, out 7.992) and shows frames 8 to 39; the same layer set by a script to exactly 40 and 8 shows 9 to 39. The export follows both. In the first case After Effects itself rendered one frame in the middle (16) black.
 
 By eye, once: one Undo removes a build, the comp looks right in the timeline, and an edit from Resolve and one from Premiere open without an error. After all of that: a real edit with its reference movie. Keep its files and pictures out of this repository. Write down the After Effects version.
 

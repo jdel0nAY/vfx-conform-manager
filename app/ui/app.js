@@ -68,8 +68,7 @@ function show(fresh) {
   $("guess").hidden = !v.rate_silent && !v.size_silent; $("g-fps").hidden = !v.rate_silent; $("g-size").hidden = !v.size_silent;
   const open = [v.size_silent && "size", v.rate_silent && "frame rate"].filter(Boolean).join(" or ");
   $("guess").firstElementChild.textContent = v.size_guessed || v.rate_guessed ? `This edit does not say its ${open}. Check:` : `Not in the edit itself, ${open === "size" || open === "frame rate" ? "set" : "both set"} here:`;
-  const rates = [...$("fps").options]; $("fps").value = rates.reduce((a, b) => Math.abs(b.value - v.rate) < Math.abs(a.value - v.rate) ? b : a).value;
-  $("wpx").value = v.width; $("hpx").value = v.height;
+  guess();
   const f = v.footage_size; $("same").hidden = !f || f[0] === v.width && f[1] === v.height; $("same").textContent = f ? `Footage is ${f[0]}x${f[1]}` : ""; $("same").title = "Use the size of the footage";
   source("media", v.media && base(v.media.path), v.media?.path, "Camera files. Choose a folder", v.media && `${v.media.linked} of ${v.media.total} linked`, v.media?.linked === v.media?.total);
   const n = v.shots;
@@ -83,6 +82,10 @@ function show(fresh) {
   if (!can(mode)) mode = "edit";
   thumbs.clear(); wanted.length = 0;
   list(); remap(); colors(); draw(); readout(); modes(); look();
+}
+function guess() {
+  $("fps").value = [...$("fps").options].reduce((a, b) => Math.abs(b.value - v.rate) < Math.abs(a.value - v.rate) ? b : a).value;
+  $("wpx").value = v.width; $("hpx").value = v.height;
 }
 function where() {
   const p = out || v.out, b = $("out"); b.title = p;
@@ -540,9 +543,10 @@ $("media").onclick = () => setMedia();
 $("ref").onclick = () => setRef();
 $("media-x").onclick = () => update("Going offline", "set_media", { path: null });
 $("ref-x").onclick = () => update("Removing the movie", "set_reference", { paths: [], top: 0, bottom: 0 });
-const known = (fps, size) => update("Reading the edit again", "set_known", { fps, size });
+// What was refused or stopped goes back to what the edit has.
+const known = async (fps, size) => { await update("Reading the edit again", "set_known", { fps, size }, true); guess(); };
 $("fps").onchange = () => known(+$("fps").value, null);
-$("wpx").onchange = $("hpx").onchange = () => { const s = [Math.round(+$("wpx").value), Math.round(+$("hpx").value)]; if (s[0] > 0 && s[1] > 0) known(null, s); };
+$("wpx").onchange = $("hpx").onchange = () => { const s = [Math.round(+$("wpx").value), Math.round(+$("hpx").value)]; s[0] > 0 && s[1] > 0 ? known(null, s) : guess(); };
 $("same").onclick = () => known(null, v.footage_size);
 $("top").onchange = $("bottom").onchange = () => v?.reference && setRef(v.reference.path);
 $("handles").onchange = () => v?.shots && setShots(v.shots.folders);

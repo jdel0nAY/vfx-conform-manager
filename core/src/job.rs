@@ -209,9 +209,21 @@ impl Job {
         Ok(lost)
     }
     /// Say the frame rate or size the files do not state. What is left out stays as it was.
-    pub fn set_known(&mut self, asked: ReadOptions) -> Result<()> {
+    /// A reference movie is compared at the edit's rate, so a new rate reads it again.
+    pub fn set_known(&mut self, asked: ReadOptions, tick: Progress) -> Result<()> {
         let asked = ReadOptions { rate: asked.rate.or(self.asked.rate), size: asked.size.or(self.asked.size) };
-        self.received = read_all(&self.paths, &asked)?.0;
+        let received = read_all(&self.paths, &asked)?.0;
+        let mut again = Vec::new();
+        for (&seq, m) in &self.movies {
+            let rate = received.sequences[seq].rate;
+            if rate != self.received.sequences[seq].rate {
+                again.push((seq, if same_rate(m.probe.rate, rate) { refcheck::thumbnails(&m.path, rate, m.bars, m.probe.frames.unwrap_or(0), tick)? } else { vec![] }));
+            }
+        }
+        for (seq, frames) in again {
+            self.movies.entry(seq).and_modify(|m| m.frames = frames);
+        }
+        self.received = received;
         self.asked = asked;
         self.refresh()
     }

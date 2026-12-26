@@ -99,7 +99,7 @@ function run(file, exists = () => true, probe = () => ({ width: 640, height: 360
   log.again = (script, answer) => { log.answer = answer; vm.runInContext(fs.readFileSync(script, "utf8"), world); };
   log.show = (c, f) => {
     const t = (f + 1e-7) / c.fps;
-    for (const l of c.stack) if (l.enabled && !l.adjustmentLayer && !l.guideLayer && !l.nullLayer && (l.stretch < 0 || l.outPoint > l.inPoint) && t >= Math.min(l.inPoint, l.outPoint) - 1e-9 && t < Math.max(l.inPoint, l.outPoint) - 1e-9) {
+    for (const l of c.stack) if (l.enabled && !l.adjustmentLayer && !l.guideLayer && !l.nullLayer && (l.stretch < 0 ? t > l.outPoint + 1e-6 && t < l.inPoint - 1e-6 : t >= l.inPoint - 1e-9 && t < l.outPoint - 1e-9)) {
       if (l.source.type === "comp") { const r = log.show(l.source, Math.floor(l.sourceTime(t) * c.fps + 1e-3)); if (r) return r; continue; }
       return { name: l.source.name, frame: Math.floor(l.sourceTime(t) * l.source.fps + 1e-4), opacity: l.transform["ADBE Opacity"].at(t) };
     }

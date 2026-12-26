@@ -291,11 +291,11 @@ fn the_window_and_the_command_line_get_the_same_facts() {
     let mut j = job::Job::open(&[file.clone()], ReadOptions::default()).unwrap();
     let v = j.view();
     assert!(v.rate_guessed && v.rate_silent && v.size_silent);
-    j.set_known(ReadOptions { rate: Some(FrameRate::FPS_24), size: None }).unwrap();
+    j.set_known(ReadOptions { rate: Some(FrameRate::FPS_24), size: None }, &|_, _| true).unwrap();
     let v = j.view();
     assert!(!v.rate_guessed && v.rate_silent, "answered, and still open to a change");
     // Each answer keeps the other.
-    j.set_known(ReadOptions { rate: None, size: Some((640, 360)) }).unwrap();
+    j.set_known(ReadOptions { rate: None, size: Some((640, 360)) }, &|_, _| true).unwrap();
     assert_eq!((j.view().size.as_str(), j.view().fps.as_str()), ("640x360", v.fps.as_str()));
     assert_eq!(v.tracks[0].iter().map(|c| (c.from, c.to, c.state)).collect::<Vec<_>>(), [(0, 48, "ok"), (48, 72, "change")]);
     assert!(j.set_sequence(4).is_err());

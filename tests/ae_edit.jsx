@@ -10,8 +10,9 @@
         // Never compare a missing value: in and out came out swapped in After Effects, which fits `undefined < 0` being true there.
         if (stretch) { layer.stretch = stretch; } else { stretch = 100; }
         layer.startTime = from / FPS - src / FPS * stretch / 100;
-        layer.inPoint = (stretch < 0 ? to : from) / FPS;
-        layer.outPoint = (stretch < 0 ? from : to) / FPS;
+        // Backwards, both a hair before the frame, as After Effects' own Time-Reverse Layer leaves them.
+        layer.inPoint = (stretch < 0 ? to - 0.008 : from) / FPS;
+        layer.outPoint = (stretch < 0 ? from - 0.008 : to) / FPS;
         return layer;
     }
     function remap(layer, keys) {
