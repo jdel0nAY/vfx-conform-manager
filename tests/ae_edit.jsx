@@ -7,8 +7,9 @@
     // Source frame `src` shows on comp frame `from`; `stretch` as in the timeline.
     function cut(into, item, from, to, src, stretch) {
         var layer = into.layers.add(item);
-        if (stretch) { layer.stretch = stretch; }
-        layer.startTime = from / FPS - src / FPS * (stretch || 100) / 100;
+        // Never compare a missing value: in and out came out swapped in After Effects, which fits `undefined < 0` being true there.
+        if (stretch) { layer.stretch = stretch; } else { stretch = 100; }
+        layer.startTime = from / FPS - src / FPS * stretch / 100;
         layer.inPoint = (stretch < 0 ? to : from) / FPS;
         layer.outPoint = (stretch < 0 ? from : to) / FPS;
         return layer;

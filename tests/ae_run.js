@@ -25,7 +25,7 @@ const truth = JSON.parse(fs.readFileSync(__dirname + "/truth.json")).runs, swap 
 for (const [movie, runs] of [["truth", truth], ["two_1", truth], ["two_2", truth], ["renders", swap]]) for (const r of runs) for (let f = r.from; f <= r.to; f++) {
   const s = (shown[movie] || [])[f]; if (!s || s.name !== r.name || s.frame !== r.start + Math.floor((f - r.from) * r.step)) { wrong(`${movie} frame ${f}: ${JSON.stringify(s)}`); break; }
 }
-(shown.edit || []).forEach((s, f) => { const y = shown.rebuilt[f]; if (!y || s.name !== y.name || s.frame !== y.frame) wrong(`rebuilt frame ${f}`); });
+(shown.edit || []).forEach((s, f) => { const y = shown.rebuilt[f]; if (!s || !y || s.name !== y.name || s.frame !== y.frame) wrong(`rebuilt frame ${f}`); });
 if ((shown.edit || []).length !== 288 || (shown.chart || []).length !== 144) wrong("the edit or the chart is not whole");
 fs.rmSync(home + "/ae", { recursive: true });
 console.log(`After Effects run, in the stand-in: ${Object.keys(shown).length} movies, ${bad} wrong`); process.exit(bad ? 1 : 0);
