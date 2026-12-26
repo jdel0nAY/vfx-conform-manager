@@ -141,8 +141,11 @@ async fn view(app: AppHandle) -> Result<View> {
 }
 
 #[tauri::command]
-async fn set_rate(app: AppHandle, fps: f64) -> Result<View> {
-    change(app, move |job, _| opened(job)?.set_known(ReadOptions { rate: Some(FrameRate::from_f64(fps)), size: None })).await
+async fn set_known(app: AppHandle, fps: Option<f64>, size: Option<(u32, u32)>) -> Result<View> {
+    if size.is_some_and(|(w, h)| !(16..=16384).contains(&w) || !(16..=16384).contains(&h)) {
+        return Err("a picture is between 16 and 16384 pixels wide and high".into());
+    }
+    change(app, move |job, _| opened(job)?.set_known(ReadOptions { rate: fps.map(FrameRate::from_f64), size })).await
 }
 
 /// Width and height as two little-endian numbers, then the pixels, for each picture.
@@ -285,7 +288,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_space, set_look, set_ocio, set_rate, build_ae, build_prep, stop, show_last, pick, first, is_folder])
+        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_space, set_look, set_ocio, set_known, build_ae, build_prep, stop, show_last, pick, first, is_folder])
         .run(tauri::generate_context!());
     if let Err(e) = run {
         eprintln!("the window could not start: {e}");

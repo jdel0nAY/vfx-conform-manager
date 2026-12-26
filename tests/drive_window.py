@@ -16,6 +16,7 @@ for n, k in shots.items():  # whole plates with another picture, in two versions
     p = subprocess.Popen(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-r", "24", "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", f"{out}/vfx/{n}.mov"], stdin=subprocess.PIPE)
     for i in range(300): p.stdin.write(frame(k, i))
     p.stdin.close(); p.wait()
+shutil.copy(here + "/truth.edl", out)
 open(out + "/broken.edl", "w").write("hello\n")
 
 env = {**os.environ, "TAURI_AUTOMATION": "true", "TAURI_WEBVIEW_AUTOMATION": "true"}
@@ -48,8 +49,15 @@ def expect(what, got, want):
 try:
     s = "/session/" + req("POST", "/session", {"capabilities": {"alwaysMatch": {"webkitgtk:browserOptions": {"binary": root + "/target/release/vcm-app", "args": []}}}})["sessionId"]
     time.sleep(1.5)
+    expect("opens wide, with room for the viewer", js("return document.getElementById('app').clientWidth>=1000?'wide':'narrow '+document.getElementById('app').clientWidth"), "wide")
     drop("broken.edl"); expect("a broken file says so", text("start"), "no picture clips")
-    drop("Teaser_v07.xml"); expect("opens", text("facts"), "640x360 24 fps 00:00:39:12"); expect("flags", text("chips"), "Risky 5 Will change 3")
+    # A list says neither size nor rate: both are asked for, filled in, and can be changed again.
+    drop("truth.edl"); expect("asks for size and rate", text("guess"), "does not say its size or frame rate"); expect("shows the rate it guessed", js("return document.getElementById('fps').value"), "24"); expect("and the size", js("return wpx.value+'x'+hpx.value"), "1920x1080")
+    drop("footage"); expect("offers the footage's size", text("same"), "Footage is 640x360"); shot("ask"); click("same"); idle(); expect("takes it", text("facts"), "640x360 24 fps")
+    setv = lambda i, x: (js("const e=document.getElementById(arguments[0]);e.value=arguments[1];e.dispatchEvent(new Event('change'))", i, x), idle())
+    setv("fps", "25"); expect("another rate, the same size", text("facts"), "640x360 25 fps"); setv("fps", "24"); setv("hpx", "320"); expect("a size by hand", text("facts"), "640x320 24 fps"); expect("says where it saves", text("out"), "truth_conform")
+    click("wide"); time.sleep(1.2)
+    drop("Teaser_v07.xml"); expect("an edit that says both is not asked", str(js("return document.getElementById('guess').hidden")), "True"); expect("opens", text("facts"), "640x360 24 fps 00:00:39:12"); expect("flags", text("chips"), "Risky 5 Will change 3")
     drop("footage"); expect("links", text("media"), "3 of 4 linked")
     drop("Teaser_v07_ref.mp4"); expect("compares", text("ref"), "30 of 31 cuts match"); expect("finds the late cut", text("list"), "Movie cuts 2 frames later")
     js("document.querySelector('#list li:nth-child(2)').click()"); shot("small")
@@ -84,7 +92,7 @@ try:
     # Color: the short and the full lists; then a whole folder is set, seen, and cleared.
     js("document.querySelector('[data-m=edit]').click()"); click("t-colors"); time.sleep(.6); keep(); n = lambda i: js("return document.querySelectorAll('#'+arguments[0]+' option').length", i)
     expect("color starts on ACES 2.0 SDR", text("color"), "ACES 2.0 SDR, Rec.1886 Rec.709"); expect("the lists are short", f"{n('look')} {n('space')}", "6 22"); shot("color")
-    click("every"); expect("Show all opens them", str(n("look") > 60 and n("space") > 110), "True"); expect("with every ACES 1.x display", js("return document.getElementById('space').innerText+document.getElementById('space').textContent"), "P3-DCI - Display | ACES 1.0 - SDR Cinema"); click("every")
+    click("every"); expect("Show all opens them", str(n("look") > 60 and n("space") > 110), "True"); expect("with every ACES 1.x display", js("return document.getElementById('space').innerText+document.getElementById('space').textContent"), "ACES 1.0 - SDR Cinema (D60 sim on DCI), P3-DCI"); click("every")
     js("[...document.querySelectorAll('#spaces li.dir')].find(l=>l.innerText.startsWith('vfx')).click()"); js("document.getElementById('space').value='ARRI LogC4'"); click("say"); idle(); time.sleep(.8)
     expect("a folder can be set", text("spaces"), "ARRI LogC4, your choice for the folder"); expect("and the picture follows", str(moved() > 5), "True"); shot("color_set")
     click("every"); js("[...document.querySelectorAll('#spaces li.dir')].find(l=>l.innerText.startsWith('vfx')).click()"); js("document.getElementById('space').value='Linear D-Gamut'"); click("say"); idle(); click("every"); click("ae"); idle(); expect("a space outside the short list is named", text("status"), "in Linear D-Gamut"); expect("and says what to do", text("status"), "Show all"); shot("color_short")
@@ -99,7 +107,7 @@ try:
     click("swap"); idle(); expect("replaced in order", row(0) + row(1), "comp_v001.mov"); expect("both", row(1), "graded_v001.mov")
     pick("files", 0); pick("files", 1, True); pick("rows", 0); expect("one shot and two files is refused", str(js("return document.getElementById('swap').disabled")), "True")
     click("ae"); idle(); expect("builds with the new shots", str("A001C001_test_comp_v001.mov" in open(sorted(glob.glob(out + "/Teaser_v07_conform/AfterEffects/*/*.jsx"))[-1]).read()), "True")
-    click("shots-x"); idle(); expect("all original again", text("shots"), "VFX, comps or graded shots")
+    click("shots-x"); idle(); expect("all original again", text("shots"), "Later: VFX, comps or graded")
     click("wide"); time.sleep(1); expect("goes small again", str("wide" in js("return document.getElementById('app').className")), "False")
 finally:
     if s: req("DELETE", s)

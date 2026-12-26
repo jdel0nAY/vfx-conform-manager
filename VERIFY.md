@@ -20,6 +20,10 @@ What it covers: 240 frames, 0 wrong, from an EDL, from two edits in one script a
 
 `node tests/ae_run.js FOLDER` rehearses step 2 in the stand-in.
 
+**Run on 26 December 2026, After Effects 26.5.4:** every scripted check passed; one Undo removed a whole build; all four conform movies had 240 frames, 0 wrong, and the difference with the reference was black (1 of 255 at most). Three measurements failed and are being looked at:
+- 5 of 160 colors, in two files that name their YUV matrix in the container but not in their frames. After Effects reads an SD-sized file like that as BT.601 (computing it that way gives its numbers to within 2 of 255). The chart is HD since then, to see what it does with real sizes.
+- The comp of `ae_edit.jsx` rendered mostly black in After Effects itself, so both comparisons with it say nothing yet. What vcm read from it and built again agree with each other.
+
 By eye, once: one Undo removes a build, the comp looks right in the timeline, and an edit from Resolve and one from Premiere open without an error. After all of that: a real edit with its reference movie. Keep its files and pictures out of this repository. Write down the After Effects version.
 
 ## Color in a real After Effects
@@ -40,4 +44,4 @@ The chart through those effects, with four small configs: in a fresh session eve
 `tests/color.sh` runs steps 2 to 4 in the stand-in, which copies the menu behaviour above. `tests/ae_color_probe.py` makes the script that asked After Effects.
 
 ## Not covered yet
-The window on Windows (WebView2, dialogs, dropping files, "Show" in Explorer), Windows paths on a real drive, files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.
+The window on Windows was tried by hand on 26 December 2026 (dialogs, dropping, playing, color, both builds, "Show"); its layout has changed since. Not tried: files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.

@@ -19,7 +19,11 @@
   <header>
     <div class="line"><strong id="file"></strong><button id="wide" class="quiet" aria-pressed="false">Timeline</button><button id="open" class="quiet">Open</button></div>
     <div class="line"><span id="facts"></span></div>
-    <div id="guess" class="line" hidden><label for="fps">No frame rate in this list. It is</label><select id="fps"><option>23.976</option><option>24</option><option>25</option><option>29.97</option><option>30</option><option>50</option><option>59.94</option><option>60</option></select><button id="setfps" class="quiet">Use it</button></div>
+    <div id="guess" hidden>
+      <p></p>
+      <span id="g-size"><label for="wpx">Size</label><input id="wpx" type="number" min="16" max="16384" aria-label="Width in pixels"><i>&times;</i><input id="hpx" type="number" min="16" max="16384" aria-label="Height in pixels"><button id="same" class="quiet" hidden></button></span>
+      <span id="g-fps"><label for="fps">Rate</label><select id="fps"><option>23.976</option><option>24</option><option>25</option><option>29.97</option><option>30</option><option>50</option><option>59.94</option><option>60</option></select></span>
+    </div>
   </header>
 
   <section id="seqs" hidden>
@@ -47,9 +51,11 @@
   </section>
   <section id="colors" hidden>
     <div class="opt"><label for="look">See it through</label><select id="look"></select></div>
+    <div class="full" id="look-full"></div>
     <div class="opt"><label for="ocio">Config</label><button id="ocio" class="quiet"></button><button id="ocio-x" class="quiet" hidden>Built-in</button><label class="every"><input type="checkbox" id="every">Show all</label></div>
     <ul id="spaces" aria-label="Files and their color spaces"></ul>
     <div class="opt say"><select id="space" aria-label="Color space for what is picked"></select><button id="say" class="main">Set</button><button id="unsay">Clear my choice</button></div>
+    <div class="full" id="space-full"></div>
   </section>
   <section id="checks">
     <div id="chips" role="group" aria-label="Show"></div>
@@ -61,8 +67,8 @@
       <div><label for="prefix">Shot name</label><input id="prefix" value="SH" size="6" spellcheck="false"><span>_0010</span></div>
       <div><label for="handles">Handles</label><input id="handles" type="number" min="0" max="999" value="8"><span>frames</span></div>
       <div><label for="top">Reference bars</label><input id="top" type="number" min="0" value="0" aria-label="Bar at the top, pixels"><input id="bottom" type="number" min="0" value="0" aria-label="Bar at the bottom, pixels"><span>top, bottom px</span></div>
-      <div><label for="out">Save in</label><button id="out" class="quiet"></button></div>
     </div>
+    <div id="where"><label for="out">Save in</label><button id="out" class="quiet"><b></b><span></span></button></div>
     <div id="status" role="status" aria-live="polite"><span></span><button id="act" class="quiet" hidden></button><i></i></div>
     <div id="go"><button id="ae" class="main">Build for After Effects</button><button id="prep">Prep package</button><button id="more" aria-label="Options" aria-expanded="false" aria-controls="options"><svg viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.8"/><circle cx="6" cy="11" r="1.8"/></svg></button></div>
   </footer>

@@ -8,7 +8,7 @@ Any edit in, checked and relinked, then built in After Effects or written out as
 
 ![Remap: shots of the edit on the left, new files on the right, split against the original](docs/remap.png)
 
-Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. **Timeline** widens the window: a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
+Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. If the edit does not say its size or frame rate, set them at the top. **Timeline** switches between the wide window and a small panel. The wide one has a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
 
 A file with several sequences, or several files dropped together (one list per reel), shows a list to tick. Everything ticked is checked, built in one After Effects script, or prepped into one version with a folder each. Several reference movies dropped together go to the sequences they are named after.
 
@@ -29,7 +29,7 @@ A file with several sequences, or several files dropped together (one list per r
 - A graded Rec.709 or sRGB file stays exactly as it is. Source files are never changed.
 - **After Effects** is set up the same way, with the original files: 32 bit, OpenColorIO, one effect per clip into ACEScg, and the view on a layer on top. Switch that layer off to render ACEScg. The config goes next to the script and has the short list; with **Show all** ticked it has everything. A clip in a space outside the short list is named, and nothing is built until you tick it.
 
-Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: every push is built and tested on Windows, but the window has only been used on Linux so far, and nothing has run in a real After Effects yet.
+Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: every push is built and tested on Windows, and the first runs in the real After Effects (26.5) were frame-accurate, but it has not been used on a real job yet.
 
 The same engine runs from the command line:
 
@@ -72,6 +72,7 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 - New shots are found for a list with its own shot names, or by the original's file name. A folder name alone (`SH010/comp.0001.exr`) is not used; map those by hand.
 - The color setup in After Effects needs a version with OpenColorIO 2.5 (tested: 26.5). Its layers mix in linear light, so dissolves and soft edges look a little different from the viewer and the editor's movie.
 - Do not switch an open After Effects project to another config by hand: its effects remember a number in a menu, not a name.
+- After Effects can misread the colors of a movie that names its YUV matrix only in the container: seen with SD-sized files, which it takes for BT.601.
 - A show's config packed as `.ocioz` has to be unpacked before building for After Effects.
 - Reference movies are 8-bit Rec.709 or sRGB. With an HDR or cinema view they are made through ACES SDR for Rec.1886, and the report says so. A config with only HDR or cinema views gets a warning in the report instead.
 - Converting is exact, not a lookup table, so it is slow: HD log footage through ACES 2.0 took about 0.3 seconds a frame on 4 cores, against 0.03 for Rec.709.

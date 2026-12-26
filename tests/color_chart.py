@@ -4,7 +4,7 @@ OpenColorIO's (core/tests/fixtures/color_truth.csv).
   tests/color_chart.py check FOLDER MOVIE VIEW [LIMIT of 255, 3 unless said]"""
 import csv, json, os, struct, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-W, H = 640, 360
+W, H = 1280, 720; P = W // 10  # HD, because programs guess the matrix of an untagged file from its size
 # File name, and whether the space has to be said by hand because nothing in the file tells.
 FILES = {"ACEScg": ("Q_ACEScg.exr", 0), "S-Log3 S-Gamut3": ("R_S-Log3_S-Gamut3.mov", 0), "ARRI LogC3 (EI800)": ("A_LogC3.mov", 0), "ARRI LogC4": ("B_LogC4.mov", 0), "S-Log3 S-Gamut3.Cine": ("C_SLog3_SGamut3Cine.mov", 0), "V-Log V-Gamut": ("D_VLog_VGamut.mov", 0),
          "CanonLog3 CinemaGamut D55": ("E_clog.mov", 1), "Log3G10 REDWideGamutRGB": ("F_Log3G10.mov", 0), "BMDFilm WideGamut Gen5": ("G_bmd.mov", 1), "DaVinci Intermediate WideGamut": ("H_dwg.mov", 1),
@@ -22,11 +22,11 @@ def make(out):
     for n, (space, d) in enumerate(table().items()):
         name, say = FILES[space]; path = f"{out}/media/{name}"; patches = next(iter(d["in"].values()))
         if name.endswith("exr"):
-            rows = b"".join(struct.pack("<f", patches[x // 64][c]) for c in (1, 2, 0) for x in range(W))
+            rows = b"".join(struct.pack("<f", patches[x // P][c]) for c in (1, 2, 0) for x in range(W))
             raw = b"".join(rows[c * W * 4:(c + 1) * W * 4] * H for c in range(3)); src = "gbrpf32le"
             enc = ["-c:v", "exr", "-format", "half" if name[0] == "K" else "float", "-update", "1"]; frames = 1
         else:
-            row = b"".join(struct.pack("<3H", *[round(min(max(c, 0), 1) * 65535) for c in patches[x // 64]]) for x in range(W)); raw = row * H * 24; src = "rgb48le"; frames = 24
+            row = b"".join(struct.pack("<3H", *[round(min(max(c, 0), 1) * 65535) for c in patches[x // P]]) for x in range(W)); raw = row * H * 24; src = "rgb48le"; frames = 24
             m = ("bt2020", "smpte2084", "bt2020nc", "bt2020") if "PQ" in space else ("bt709", "bt709", "bt709", "bt709") if "graded" in name else ("unknown", "unknown", "bt709", "bt709")
             enc = ["-vf", f"scale=out_color_matrix={m[3]}:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p10le,setparams=color_primaries={m[0]}:color_trc={m[1]}:colorspace={m[2]}", "-c:v", "prores_ks", "-profile:v", "4444", "-qscale:v", "1"]
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", src, "-s", f"{W}x{H}", "-r", "24", "-i", "-", *enc, "-frames:v", str(frames), path], input=raw, check=True)
@@ -44,7 +44,7 @@ def check(out, movie, view, limit=3):
     bad = 0; worst = 0; seen = 0
     for n, c in enumerate(json.load(open(out + "/chart.json"))["clips"]):
         for k, want in enumerate(c["views"].get(view, [])):
-            at = (((n * 8 + 4) * H + 180) * W + k * 64 + 32) * 3; got = raw[at:at + 3]; want = [min(max(x, 0), 1) * 255 for x in want]
+            at = (((n * 8 + 4) * H + H // 2) * W + k * P + P // 2) * 3; got = raw[at:at + 3]; want = [min(max(x, 0), 1) * 255 for x in want]
             seen += 1
             # Next to black one step of a 10-bit file is about 5 of 255 on this curve, so 10 is allowed there.
             ok = all(abs(a - b) <= (float(limit) if b > 10 else 10) for a, b in zip(got, want))

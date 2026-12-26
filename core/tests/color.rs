@@ -143,7 +143,7 @@ fn the_viewer_shows_the_chart() {
     let truth: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("chart.json")).unwrap()).unwrap();
     let mut worst = 0f64;
     for view in [ACES2, ACES1] {
-        let known = vcm_core::ReadOptions { rate: Some(vcm_core::FrameRate::FPS_24), size: Some((640, 360)) };
+        let known = vcm_core::ReadOptions { rate: Some(vcm_core::FrameRate::FPS_24), size: Some((1280, 720)) };
         let mut job = vcm_core::job::Job::open(&[dir.join("chart.edl")], known).unwrap();
         job.set_media(Some(&dir.join("media"))).unwrap();
         for c in truth["clips"].as_array().unwrap().iter().filter(|c| c["say"] == true) {

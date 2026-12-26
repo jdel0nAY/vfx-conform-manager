@@ -63,6 +63,8 @@ pub struct Job {
     /// The files opened together, such as one list per reel.
     pub paths: Vec<PathBuf>,
     asked: ReadOptions,
+    /// The files do not say the rate, or the size.
+    silent: (bool, bool),
     /// As read, before any linking.
     received: Edit,
     /// Linked to its own footage, before any new shots.
@@ -131,7 +133,8 @@ impl Job {
     /// `asked` is what the person said about the files; it is only used where they are silent.
     pub fn open(paths: &[PathBuf], asked: ReadOptions) -> Result<Job> {
         let (received, from) = read_all(paths, &asked)?;
-        let mut job = Job { paths: paths.into(), asked, plain: Arc::default(), edit: Arc::default(), received, seq: 0, from, media: None, link: None, notes: vec![], shots: vec![], renders: vec![], handles: 8, picks: BTreeMap::new(), swaps: vec![], new_flags: vec![], movies: BTreeMap::new(), facts: vec![], color: Color::new()?, looks: Arc::default(), color_flags: vec![] };
+        let silent = (received.rate_guessed || asked.rate.is_some(), received.size_guessed || asked.size.is_some());
+        let mut job = Job { paths: paths.into(), asked, silent, plain: Arc::default(), edit: Arc::default(), received, seq: 0, from, media: None, link: None, notes: vec![], shots: vec![], renders: vec![], handles: 8, picks: BTreeMap::new(), swaps: vec![], new_flags: vec![], movies: BTreeMap::new(), facts: vec![], color: Color::new()?, looks: Arc::default(), color_flags: vec![] };
         job.seq = job.main_sequences().first().copied().or(job.received.sequences.iter().position(|s| s.duration() > 0)).ok_or("this file has no picture edit in it")?;
         job.refresh()?;
         Ok(job)
@@ -173,6 +176,7 @@ impl Job {
         self.movies.insert(seq, Movie { path: path.into(), probe, bars, frames });
         if let Some(r) = received {
             self.received = r;
+            self.asked = known;
             return self.refresh();
         }
         self.facts[seq] = self.look(seq);
@@ -204,8 +208,9 @@ impl Job {
         }
         Ok(lost)
     }
-    /// Say the frame rate or size the files do not state.
+    /// Say the frame rate or size the files do not state. What is left out stays as it was.
     pub fn set_known(&mut self, asked: ReadOptions) -> Result<()> {
+        let asked = ReadOptions { rate: asked.rate.or(self.asked.rate), size: asked.size.or(self.asked.size) };
         self.received = read_all(&self.paths, &asked)?.0;
         self.asked = asked;
         self.refresh()
@@ -742,6 +747,12 @@ impl Job {
         Ok(t)
     }
 
+    fn footage_size(&self) -> Option<(u32, u32)> {
+        let mut all = self.plain.media.iter().filter_map(|m| m.link.as_ref()).map(|l| (l.probe.width, l.probe.height));
+        let first = all.next().filter(|s| s.0 > 0 && s.1 > 0)?;
+        all.all(|s| s == first).then_some(first)
+    }
+
     fn shots_view(&self) -> ShotsView {
         let rows = &self.swaps[self.seq];
         let row = |r: &Swap| {
@@ -869,6 +880,9 @@ impl Job {
             }),
             rate_guessed: self.edit.rate_guessed,
             size_guessed: self.edit.size_guessed,
+            rate_silent: self.silent.0,
+            size_silent: self.silent.1,
+            footage_size: self.footage_size(),
             frames: s.duration(),
             length: timecode(s.duration(), s.rate, false),
             start: s.tc(0),
@@ -915,6 +929,11 @@ pub struct View {
     pub marks: Vec<(i64, &'static str)>,
     pub rate_guessed: bool,
     pub size_guessed: bool,
+    /// The files do not say it, so it can be changed here.
+    pub rate_silent: bool,
+    pub size_silent: bool,
+    /// Width and height of the footage, when it is all the same.
+    pub footage_size: Option<(u32, u32)>,
     pub frames: i64,
     pub length: String,
     pub start: String,

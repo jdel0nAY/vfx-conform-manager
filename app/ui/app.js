@@ -51,7 +51,7 @@ function take(r) {
   filesOn.clear(); spacesOn.clear(); chose = false; anchor = {};
   show(other);
 }
-const lock = () => { for (const id of ["open", "open0", "all", "media", "media-x", "shots", "shots-x", "keep", "auto", "again", "which", "ref", "ref-x", "color", "look", "ocio", "ocio-x", "ae", "prep", "setfps", "out"]) $(id).disabled = busy; document.querySelectorAll("#seqlist button,#seqlist input").forEach(b => b.disabled = busy || b.dataset.empty === "1"); document.querySelectorAll("#rows select").forEach(b => b.disabled = busy); if (!busy) counts(); canSwap(); canSay(); };
+const lock = () => { for (const id of ["open", "open0", "all", "media", "media-x", "shots", "shots-x", "keep", "auto", "again", "which", "ref", "ref-x", "color", "look", "ocio", "ocio-x", "ae", "prep", "fps", "wpx", "hpx", "same", "out"]) $(id).disabled = busy; document.querySelectorAll("#seqlist button,#seqlist input").forEach(b => b.disabled = busy || b.dataset.empty === "1"); document.querySelectorAll("#rows select").forEach(b => b.disabled = busy); if (!busy) counts(); canSwap(); canSay(); };
 function progress(done, total) {
   if (!busy) return;
   $("status").lastElementChild.style.width = total > 0 ? Math.min(100, done / total * 100) + "%" : "0";
@@ -65,19 +65,28 @@ function show(fresh) {
   sequences();
   $("facts").textContent = `${v.size}   ${v.fps}   ${v.length}`;
   $("facts").title = `${v.format}, starts at ${v.start}, ${v.frames} frames`;
-  $("guess").hidden = !v.rate_guessed;
-  source("media", v.media && base(v.media.path), v.media?.path, "Offline. Choose a folder", v.media && `${v.media.linked} of ${v.media.total} linked`, v.media?.linked === v.media?.total);
+  $("guess").hidden = !v.rate_silent && !v.size_silent; $("g-fps").hidden = !v.rate_silent; $("g-size").hidden = !v.size_silent;
+  const open = [v.size_silent && "size", v.rate_silent && "frame rate"].filter(Boolean).join(" or ");
+  $("guess").firstElementChild.textContent = v.size_guessed || v.rate_guessed ? `This edit does not say its ${open}. Check:` : `Not in the edit itself, ${open === "size" || open === "frame rate" ? "set" : "both set"} here:`;
+  const rates = [...$("fps").options]; $("fps").value = rates.reduce((a, b) => Math.abs(b.value - v.rate) < Math.abs(a.value - v.rate) ? b : a).value;
+  $("wpx").value = v.width; $("hpx").value = v.height;
+  const f = v.footage_size; $("same").hidden = !f || f[0] === v.width && f[1] === v.height; $("same").textContent = f ? `Footage is ${f[0]}x${f[1]}` : ""; $("same").title = "Use the size of the footage";
+  source("media", v.media && base(v.media.path), v.media?.path, "Camera files. Choose a folder", v.media && `${v.media.linked} of ${v.media.total} linked`, v.media?.linked === v.media?.total);
   const n = v.shots;
-  source("shots", n && n.folders.map(base).join(", "), n?.folders.join("\n"), "VFX, comps or graded shots", n && `${n.replaced} of ${n.rows.length} replaced`, n && !n.rows.some(r => r.state === "unclear" || r.state === "check"));
+  source("shots", n && n.folders.map(base).join(", "), n?.folders.join("\n"), "Later: VFX, comps or graded", n && `${n.replaced} of ${n.rows.length} replaced`, n && !n.rows.some(r => r.state === "unclear" || r.state === "check"));
   if (!n) { if (panel === "remap") panel = "checks"; if (against === "orig") against = "ref"; }
   const r = v.reference;
   source("ref", r && base(r.path), r?.path, "Choose the editor's movie", r && (r.compared ? `${r.ok} of ${r.total} cuts match` : `runs at ${r.fps}`), r?.compared && r.ok === r.total);
   const c = v.color;
   source("color", brief(c.view), c.view, "", c.unknown ? `${c.unknown} unknown` : c.files.length ? "none unknown" : "", !c.unknown);
-  $("out").textContent = "\u200e" + (out || v.out); $("out").title = out || v.out;
+  where();
   if (!can(mode)) mode = "edit";
   thumbs.clear(); wanted.length = 0;
   list(); remap(); colors(); draw(); readout(); modes(); look();
+}
+function where() {
+  const p = out || v.out, b = $("out"); b.title = p;
+  b.firstElementChild.textContent = base(p); b.lastElementChild.textContent = "in " + p.slice(0, p.lastIndexOf(base(p))).replace(/(.)[\\/]$/, "$1");
 }
 function sequences() {
   const many = v.sequences.filter(s => !s.empty).length > 1;
@@ -460,7 +469,11 @@ const send = (rows, files, original = false) => update("Replacing", "remap", { c
 const picked = () => [...rowsOn].sort((a, b) => a - b).map(i => v.shots.rows[i]);
 const swap = () => { canSwap(); if (!$("swap").disabled) send(picked(), [...$("files").querySelectorAll(".on")].map(l => v.shots.files[l.dataset.i].path)); };
 const setShots = folders => update("Reading the new shots", "set_shots", { paths: folders, handles: +$("handles").value || 0 }, true);
-const addShots = async p => { p = await some(p, "folder"); if (!p.length) return; const had = v.shots; await setShots([...new Set([...(had?.folders || []), ...p])]); if (!had && v.shots) tab("remap"); };
+const addShots = async p => { p = await some(p, "folder"); if (!p.length) return; const had = v.shots; await setShots([...new Set([...(had?.folders || []), ...p])]); if (!had && v.shots) {
+  tab("remap");
+  // The camera files dropped on the wrong row look like new shots.
+  if (!v.media) status("Added as new shots over the footage. Are these the camera files?", "", "Use as footage", async () => { await setShots([]); await setMedia(p[0]); });
+} };
 $("t-checks").onclick = () => tab("checks"); $("t-remap").onclick = () => tab("remap"); $("t-colors").onclick = $("color").onclick = () => tab("colors");
 $("which").onchange = () => { rowsOn.clear(); remap(); }; $("find").oninput = () => remap();
 $("swap").onclick = swap; $("keep").onclick = () => send(picked(), [], true); $("auto").onclick = () => send(picked(), []);
@@ -472,9 +485,11 @@ $("shots").onclick = () => addShots(); $("shots-x").onclick = () => setShots([])
 const brief = id => id.includes(" | ") ? `${id.split(" | ")[1].replace("ACES 2.0 - SDR 100 nits (Rec.709)", "ACES 2.0 SDR").replace("ACES 1.0 - SDR Video", "ACES 1.0 SDR")}, ${id.split(" | ")[0].replace(" - Display", "")}` : id;
 function menu(id, entries, value) {
   const groups = new Map(), before = $(id).value;
-  entries.filter(e => every || e.short || e.id === value).forEach(e => { if (!groups.has(e.group)) { const g = el("optgroup"); g.label = e.group; groups.set(e.group, g); } const o = el("option", "", e.id); o.value = e.id; groups.get(e.group).append(o); });
+  entries.filter(e => every || e.short || e.id === value).forEach(e => { if (!groups.has(e.group)) { const g = el("optgroup"); g.label = e.group; groups.set(e.group, g); } const o = el("option", "", brief(e.id)); o.value = o.title = e.id; groups.get(e.group).append(o); });
   $(id).replaceChildren(...groups.values()); $(id).value = value ?? before; if ($(id).selectedIndex < 0) $(id).selectedIndex = 0;
 }
+// The menus show the short name; the full one is what After Effects lists.
+const full = id => { const t = $(id).value; $(id).title = t; $(id + "-full").textContent = t.includes(" | ") ? t : ""; };
 // One row per folder, its files under it; what nobody knows comes first.
 function places() {
   const dirs = new Map(); v.color.files.forEach(f => { if (!dirs.has(f.folder)) dirs.set(f.folder, []); dirs.get(f.folder).push(f); });
@@ -486,7 +501,7 @@ function colors() {
   $("t-colors").textContent = v.color.unknown ? `Color, ${v.color.unknown} unknown` : "Color";
   if (!open) return;
   const c = v.color, rows = places(), top = $("spaces").scrollTop;
-  menu("look", c.views, c.view); $("look").title = c.view;
+  menu("look", c.views, c.view); full("look");
   $("ocio").textContent = c.config ? base(c.config) : "Built-in ACES"; $("ocio").title = c.config || "ACES 2.0 and ACES 1.3. Click to use the show's own OpenColorIO config"; $("ocio-x").hidden = !c.config;
   $("spaces").replaceChildren(...rows.map((r, i) => {
     const files = r.files || [r], ask = files.some(f => !f.space), li = item(spacesOn, i, (r.dir ? "dir" : "") + (ask ? " ask" : ""), rows.map((_, n) => n), "spaces");
@@ -498,7 +513,7 @@ function colors() {
   $("spaces").scrollTop = top;
   // Offer what the picked files hint at, or have now.
   const one = [...new Set(pickedPlaces().flatMap(r => r.files || [r]).map(f => f.space || f.hint))];
-  menu("space", c.spaces, chose ? $("space").value : one.length === 1 && one[0] || undefined); canSay();
+  menu("space", c.spaces, chose ? $("space").value : one.length === 1 && one[0] || undefined); full("space"); canSay();
 }
 const pickedPlaces = () => { const rows = v ? places() : []; return [...spacesOn].map(i => rows[i]).filter(Boolean); };
 function canSay() {
@@ -508,7 +523,7 @@ function canSay() {
 }
 const say = space => update("Setting the color", "set_space", { places: pickedPlaces().map(r => r.path), space });
 const setOcio = async p => { p = await some(p, "ocio"); if (p.length) await update("Reading the config", "set_ocio", { path: p[0] }); };
-$("space").onchange = () => chose = true;
+$("space").onchange = () => { chose = true; full("space"); };
 $("every").onchange = e => { every = e.target.checked; colors(); };
 $("look").onchange = e => update("Changing the view", "set_look", { view: e.target.value });
 $("say").onclick = () => say($("space").value); $("unsay").onclick = () => say(null);
@@ -525,10 +540,13 @@ $("media").onclick = () => setMedia();
 $("ref").onclick = () => setRef();
 $("media-x").onclick = () => update("Going offline", "set_media", { path: null });
 $("ref-x").onclick = () => update("Removing the movie", "set_reference", { paths: [], top: 0, bottom: 0 });
-$("setfps").onclick = () => update("Reading the edit again", "set_rate", { fps: +$("fps").value });
+const known = (fps, size) => update("Reading the edit again", "set_known", { fps, size });
+$("fps").onchange = () => known(+$("fps").value, null);
+$("wpx").onchange = $("hpx").onchange = () => { const s = [Math.round(+$("wpx").value), Math.round(+$("hpx").value)]; if (s[0] > 0 && s[1] > 0) known(null, s); };
+$("same").onclick = () => known(null, v.footage_size);
 $("top").onchange = $("bottom").onchange = () => v?.reference && setRef(v.reference.path);
 $("handles").onchange = () => v?.shots && setShots(v.shots.folders);
-$("out").onclick = async () => { const [p] = await call("pick", { what: "folder" }); if (p) { out = p; $("out").textContent = "\u200e" + p; $("out").title = p; } };
+$("out").onclick = async () => { const [p] = await call("pick", { what: "folder" }); if (p) { out = p; where(); } };
 $("more").onclick = e => { const o = $("options"); o.hidden = !o.hidden; e.currentTarget.setAttribute("aria-expanded", !o.hidden); };
 const chosen = () => [...ticks].sort((a, b) => a - b);
 const wrote = (r, text) => r && status(text.replace("#", r.version), "done", "Show", () => call("show_last").catch(e => status("Could not open the folder: " + e, "bad", "Close", () => status(""))));

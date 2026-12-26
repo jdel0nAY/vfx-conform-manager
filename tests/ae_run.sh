@@ -13,7 +13,7 @@ if [ "$1" = make ]; then
   "$VCM" ae "$E/truth.edl" --fps 24 --size 640x360 --out "$W/offline" > /dev/null
   "$VCM" ae "$W/foreign.xml" --media "$E/media" --out "$W/foreign" > "$W/foreign.log"
   set --; while IFS= read -r l; do set -- "$@" --color "$W/color/media/$l"; done < "$W/color/say.txt"
-  "$VCM" ae "$W/color/chart.edl" --media "$W/color/media" --fps 24 --size 640x360 "$@" --view "$A2" --out "$W/chart" > /dev/null
+  "$VCM" ae "$W/color/chart.edl" --media "$W/color/media" --fps 24 --size 1280x720 "$@" --view "$A2" --out "$W/chart" > /dev/null
   echo "ready: $W/ae_run.jsx"; exit 0
 fi
 [ "$1" = check ] || { sed -n 2,7p tests/ae_run.sh; exit 1; }
@@ -24,10 +24,10 @@ for m in truth two_1 two_2; do t "$PY" tests/check_movie.py "$R/$m.avi"; done
 VCM_RUNS="$E/new/pictures.json" t "$PY" tests/check_movie.py "$R/renders.avi"
 t "$PY" tests/same_movie.py "$R/difference.avi" black 12
 t "$PY" tests/color_chart.py check "$W/color" "$R/chart.avi" "$A2" 4.5
-# What After Effects saved, read by vcm, against what After Effects shows.
+# What After Effects saved, read by vcm, against what After Effects shows. The clean reference leaves moves and sizes out (240 to 287).
 rm -rf "$W/back"; for x in truth edit; do "$VCM" prep "$R/$x.xml" --media "$E/media" --out "$W/back/$x" > "$W/back_$x.log" || bad=$((bad + 1)); done
 t "$PY" tests/check_movie.py "$W"/back/truth/Prep/v001/*_REF_clean.mp4
-t "$PY" tests/same_movie.py "$R/edit.avi" "$W"/back/edit/Prep/v001/*_REF_clean.mp4 25
+t "$PY" tests/same_movie.py "$R/edit.avi" "$W"/back/edit/Prep/v001/*_REF_clean.mp4 25 40-51,240-287
 # The dissolve (frames 40 to 51) mixes in linear light in the comp that vcm builds.
 t "$PY" tests/same_movie.py "$R/edit.avi" "$R/rebuilt.avi" 25 40-51
 [ $bad = 0 ] && echo "After Effects: all good" || { echo "After Effects: $bad check(s) failed"; exit 1; }
