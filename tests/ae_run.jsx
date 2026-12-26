@@ -28,7 +28,8 @@
         if (!found) { throw new Error("no Lossless output template"); }
         om.file = new File(out + "/" + name + ".avi");
         queue.render();
-        check("rendered " + name, new File(out + "/" + name + ".avi").exists, "no file");
+        var made = new File(out + "/" + name + ".avi").exists;
+        check("rendered " + name, made, made ? undefined : "no file");
     }
     function frames(comp) { return Math.round(comp.duration * comp.frameRate); }
     function save(comp, name) {
@@ -47,7 +48,8 @@
             check("one comp", c.length === 1, c.length);
             check("240 frames from 01:00:00:00", frames(c[0]) === 240 && Math.abs(c[0].displayStartTime - 3600) < 0.001, frames(c[0]) + " from " + c[0].displayStartTime);
             check("six shots, the reference and the view", c[0].numLayers === 8, c[0].numLayers);
-            check("the reference is a locked guide layer, off", r && r.locked && r.guideLayer && !r.enabled, r ? "it is not" : "none");
+            var guide = r && r.locked && r.guideLayer && !r.enabled;
+            check("the reference is a locked guide layer, off", guide, guide ? undefined : r ? "it is not" : "none");
             render(c[0], "truth");
             save(c[0], "truth");
             r.locked = false; r.guideLayer = false; r.enabled = true; r.blendingMode = BlendingMode.DIFFERENCE;
