@@ -560,7 +560,7 @@ $("prep").onclick = async () => wrote(await run("Making the package and referenc
 // ---- drops: an edit opens, a movie is the reference, a folder is the footage and the next one new shots ----
 async function drop(paths, at) {
   const over = at && document.elementFromPoint(at.x / (devicePixelRatio || 1), at.y / (devicePixelRatio || 1))?.closest(".src")?.firstElementChild.id;
-  const edits = paths.filter(p => /\.(edl|xml|fcpxml|aaf|otio)$/i.test(p)), movies = paths.filter(p => /\.(mov|mp4|mxf|m4v|avi|mkv)$/i.test(p));
+  const edits = paths.filter(p => /\.(edl|xml|fcpxml|aaf|otio|prproj|aepx?)$/i.test(p)), movies = paths.filter(p => /\.(mov|mp4|mxf|m4v|avi|mkv)$/i.test(p));
   if (edits.length) await openEdit(edits);
   if (!v) return;
   for (const p of paths) if (!edits.includes(p) && !movies.includes(p) && await call("is_folder", { path: p })) await (over === "shots" || over !== "media" && v.media ? addShots(p) : setMedia(p));

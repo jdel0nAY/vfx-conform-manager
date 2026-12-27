@@ -546,6 +546,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-aep"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=1fa78b2a55c187f40c3ef4dcf5a52d9228525255#1fa78b2a55c187f40c3ef4dcf5a52d9228525255"
+
+[[package]]
 name = "craft-audio"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=1fa78b2a55c187f40c3ef4dcf5a52d9228525255#1fa78b2a55c187f40c3ef4dcf5a52d9228525255"
@@ -3984,6 +3989,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "craft-aaf",
+ "craft-aep",
  "craft-prproj",
  "craft-timeline",
  "flate2",

@@ -12,8 +12,8 @@ const HELP: &str = "VFX Conform Manager (engine)
   vcm colors [WORD]                   color spaces and views; * marks the usual ones
   vcm prep  EDIT... [options]         a clean conform package: EDLs, XML, shot list, reference movies
 
-EDIT is an EDL, Final Cut or Premiere XML, FCPXML, AAF or OTIO file. Give several to work on them
-together, such as one list per reel.
+EDIT is an EDL, Final Cut or Premiere XML, FCPXML, AAF or OTIO file, or a Premiere (.prproj) or After
+Effects (.aep, .aepx) project. Give several to work on them together, such as one list per reel.
 
   --seq N,N        which sequences, as numbered by `list` (default: the first), or `all`
   --media PATH     folder with the footage, or any file in it; leave out to work offline

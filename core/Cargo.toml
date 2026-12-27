@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 craft-timeline.workspace = true
 craft-aaf.workspace = true
+craft-aep.workspace = true
 craft-prproj.workspace = true
 ocio.workspace = true
 serde.workspace = true

@@ -261,7 +261,7 @@ async fn pick(app: AppHandle, what: String) -> Result<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let d = app.dialog().file();
         let picked = match what.as_str() {
-            "edit" => d.add_filter("Edits", &["edl", "xml", "fcpxml", "aaf", "otio"]).blocking_pick_files(),
+            "edit" => d.add_filter("Edits", &["edl", "xml", "fcpxml", "aaf", "otio", "prproj", "aep", "aepx"]).blocking_pick_files(),
             "ocio" => d.add_filter("OpenColorIO configs", &["ocio", "ocioz"]).blocking_pick_file().map(|f| vec![f]),
             "movie" => d.add_filter("Movies", &["mov", "mp4", "mxf", "m4v", "avi", "mkv"]).blocking_pick_files(),
             _ => d.blocking_pick_folder().map(|f| vec![f]),

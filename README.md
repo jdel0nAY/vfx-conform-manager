@@ -5,7 +5,7 @@ Any edit in, checked and relinked, then built in After Effects or written out as
 ![The wide window: a split of edit and reference over a timeline with thumbnails](docs/timeline.png)
 
 **Where it stands, December 2026**
-- **Works:** EDL, XML, AAF and OTIO in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects or a clean conform package out.
+- **Works:** EDL, XML, AAF, OTIO, Premiere and After Effects projects in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects or a clean conform package out.
 - **Tested in the real After Effects 26.5:** every frame right in every test edit, and 159 of 160 test colors ([how, and what the last one is](VERIFY.md)).
 - **Not yet:** a real job, Premiere and Resolve as outputs, updating the other apps when one saves, EXR pulls. There is no download yet; see [Build](#build).
 
@@ -50,16 +50,16 @@ vcm ae    cut.xml --media D:\job\footage --shots D:\job\comps --shots D:\job\gra
 vcm prep  R1.edl R2.edl R3.edl --media D:\job\footage --ref R1.mov --ref R2.mov --ref R3.mov
 ```
 
-Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF and OpenTimelineIO. Needs `ffmpeg` and `ffprobe` (tested with 6.1 and 9.1) next to the program or on the PATH, or a folder in `VCM_FFMPEG_DIR`.
+Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF, OpenTimelineIO, and Premiere (`.prproj`) and After Effects (`.aep`, `.aepx`) projects. Needs `ffmpeg` and `ffprobe` (tested with 6.1 and 9.1) next to the program or on the PATH, or a folder in `VCM_FFMPEG_DIR`.
 
 **prep** writes `EDITNAME_conform/Prep/v001/`: one EDL per track, one XML, a shot list with handles, a clean reference movie and one with the data in bars added above and below the picture.
 
 **ae** writes a script to run in After Effects. It adds one folder to the open project, in one undo step. If the project already holds something and has other color settings, it asks first.
 
 ## An edit that only exists in After Effects
-Select its comp in the Project panel, then File > Scripts > Run Script File, and pick `adapters/aftereffects/export_edit.jsx`. It saves the cut as Final Cut XML, which opens here. The project is only read, not changed.
+Open the `.aep` itself: each comp that is not inside another one is listed as a sequence. Cuts, layer order, stretch, freezes, reverse, moves with their parents, opacity, pre-comps and file paths come through.
 
-Cuts, layer order, stretch, freezes, reverse, moves (with parents and expressions), opacity, pre-comps and file paths come through.
+Expressions cannot be worked out from the file: the value written under them is used, and the shot says so. When a move matters and is driven by expressions, select the comp in the Project panel, then File > Scripts > Run Script File, and pick `adapters/aftereffects/export_edit.jsx`. It reads the values from After Effects itself and saves the cut as Final Cut XML, which opens here. The project is only read, not changed.
 
 ## Build
 ```
@@ -85,9 +85,10 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 - An HDR tag does not say how bright the grade was; it is taken as 1000 nits.
 - LogC3 is taken as EI 800. CDL and LUT files are not read. Camera raw (R3D, ARRIRAW, BRAW) cannot be opened.
 - Dissolves and opacity are mixed after the view, as an editor on a Rec.709 timeline sees them.
-- `.prproj` files are not read yet, and `.aep` files only through the export script. From an After Effects edit, speed ramps come through as a constant speed; text, shapes, effects, masks, mattes and 3D are named on the shot and left out; sound is not carried.
+- From a Premiere or After Effects project, speed ramps come through as a constant speed; text, graphics, effects, masks, mattes and 3D are named on the shot and left out; sound is not carried. Adjustment layers are listed switched off.
+- An After Effects project only keeps whole frame rates for its files: 24 in a 23.976 comp is taken as 23.976, until the file itself is linked.
 
 `core/` has the logic, `adapters/` the scripts that run inside other apps, `cli/` the command, `app/` the window. Built on [craft-libs](https://github.com/storytold/craft-libs) (MIT or Apache 2.0), pinned to one commit, and [ocio](https://crates.io/crates/ocio) (BSD-3-Clause), a Rust port of OpenColorIO with its ACES configs. Sample edits in `core/tests/fixtures/otio` come from the OpenTimelineIO project (Apache 2.0). See `VERIFY.md` and `docs/`.
 
 ## Licence
-[MIT](LICENSE). The sample edits in `core/tests/fixtures/otio` keep their own Apache 2.0 licence.
+[MIT](LICENSE). The sample edits in `core/tests/fixtures/otio` keep their own Apache 2.0 licence, the Premiere and After Effects projects beside them their MIT licence.

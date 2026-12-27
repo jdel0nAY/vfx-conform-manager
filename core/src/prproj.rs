@@ -332,7 +332,7 @@ fn components(x: &Objects, p: &Placed, m: &Media, frame: (u32, u32), clock: Cloc
         Tick(if c.hold {
             src + along
         } else if c.reverse {
-            src + (rate.tick_of(c.len() - 1).0 as f64 - along) * speed
+            src + (rate.tick_of(c.len()).0 as f64 - along) * speed
         } else {
             src + along * speed
         }.round() as i64)

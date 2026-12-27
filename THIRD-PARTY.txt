@@ -2867,16 +2867,44 @@ SOFTWARE.
 
 ================================================================================
 MIT License, used by:
+  vcm-core 0.1.0
+
+MIT License
+
+Copyright (c) 2026 ArtCraft Team and the EffectCraft contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
+MIT License, used by:
   craft-aaf 0.1.0  https://github.com/storytold/craft-libs
+  craft-aep 0.1.0  https://github.com/storytold/craft-libs
   craft-audio 0.1.0  https://github.com/storytold/craft-libs
   craft-cfb 0.1.0  https://github.com/storytold/craft-libs
   craft-media 0.1.0  https://github.com/storytold/craft-libs
+  craft-prproj 0.1.0  https://github.com/storytold/craft-libs
   craft-time 0.1.0  https://github.com/storytold/craft-libs
   craft-timeline 0.1.0  https://github.com/storytold/craft-libs
   craft-xml 0.1.0  https://github.com/storytold/craft-libs
   vcm-app 0.1.0
   vcm 0.1.0
-  vcm-core 0.1.0
   brotli-decompressor 6.4.2  https://github.com/dropbox/rust-brotli-decompressor
   dpi 0.1.2  https://github.com/rust-windowing/winit
   md5 0.8.1  https://github.com/stainless-steel/md5
@@ -2974,6 +3002,33 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+================================================================================
+MIT License, used by:
+  vcm-core 0.1.0
+
+MIT License
+
+Copyright (c) tesseract-conv contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 
 ================================================================================
@@ -3548,7 +3603,7 @@ SOFTWARE.
 
 ================================================================================
 MIT License, used by:
-  roxmltree 0.20.0  https://github.com/RazrFalcon/roxmltree
+  roxmltree 0.21.3  https://github.com/RazrFalcon/roxmltree
 
 The MIT License (MIT)
 

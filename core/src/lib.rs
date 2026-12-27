@@ -2,6 +2,7 @@
 //! footage and writes what After Effects and the conform package need.
 pub mod ae;
 pub mod ae_color;
+mod aep;
 pub mod color;
 pub mod develop;
 pub mod job;

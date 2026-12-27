@@ -20,20 +20,13 @@ pub fn read_edit(path: &Path, opts: &ReadOptions) -> Result<Edit> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|s| s.to_string_lossy().to_lowercase());
-    match ext.as_deref() {
-        Some("aep") => {
-            return Err("After Effects projects are not read directly; run export_edit.jsx in After Effects on the comp with the edit, and open the XML it saves".into());
-        }
-        Some("avb" | "drp") => {
-            return Err("project files are not read yet; export an XML, AAF or EDL from the app".into());
-        }
-        _ => {}
-    }
     let base = path.parent().map(|p| p.to_string_lossy().into_owned());
-    if ext.as_deref() == Some("prproj") {
-        return crate::prproj::read(&bytes, base.as_deref());
+    match ext.as_deref() {
+        Some("prproj") => crate::prproj::read(&bytes, base.as_deref()),
+        Some("aep" | "aepx") => crate::aep::read(&bytes),
+        Some("avb" | "drp") => Err("Avid and Resolve project files are not read; export an XML, AAF or EDL from the app".into()),
+        _ => read_bytes(&bytes, ext.as_deref(), &name, base.as_deref(), opts),
     }
-    read_bytes(&bytes, ext.as_deref(), &name, base.as_deref(), opts)
 }
 
 pub fn read_bytes(bytes: &[u8], ext: Option<&str>, name: &str, base: Option<&str>, opts: &ReadOptions) -> Result<Edit> {
