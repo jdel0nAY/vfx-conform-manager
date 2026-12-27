@@ -570,6 +570,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-prproj"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=1fa78b2a55c187f40c3ef4dcf5a52d9228525255#1fa78b2a55c187f40c3ef4dcf5a52d9228525255"
+dependencies = [
+ "base64 0.23.1",
+ "craft-timeline",
+ "flate2",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "craft-time"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=1fa78b2a55c187f40c3ef4dcf5a52d9228525255#1fa78b2a55c187f40c3ef4dcf5a52d9228525255"
@@ -659,7 +673,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2763,9 +2777,12 @@ dependencies = [
 
 [[package]]
 name = "roxmltree"
-version = "0.20.0"
+version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "rustc-hash"
@@ -3965,8 +3982,11 @@ dependencies = [
 name = "vcm-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "craft-aaf",
+ "craft-prproj",
  "craft-timeline",
+ "flate2",
  "ocio",
  "roxmltree",
  "serde",

@@ -24,12 +24,15 @@ pub fn read_edit(path: &Path, opts: &ReadOptions) -> Result<Edit> {
         Some("aep") => {
             return Err("After Effects projects are not read directly; run export_edit.jsx in After Effects on the comp with the edit, and open the XML it saves".into());
         }
-        Some("prproj" | "avb" | "drp") => {
+        Some("avb" | "drp") => {
             return Err("project files are not read yet; export an XML, AAF or EDL from the app".into());
         }
         _ => {}
     }
     let base = path.parent().map(|p| p.to_string_lossy().into_owned());
+    if ext.as_deref() == Some("prproj") {
+        return crate::prproj::read(&bytes, base.as_deref());
+    }
     read_bytes(&bytes, ext.as_deref(), &name, base.as_deref(), opts)
 }
 
@@ -50,7 +53,7 @@ pub fn read_bytes(bytes: &[u8], ext: Option<&str>, name: &str, base: Option<&str
     Ok(edit)
 }
 
-fn notes(report: Report) -> Vec<String> {
+pub(crate) fn notes(report: Report) -> Vec<String> {
     report.entries.into_iter().map(|e| if e.count > 1 { format!("{} (x{})", e.message, e.count) } else { e.message }).collect()
 }
 
@@ -183,7 +186,7 @@ fn read_edl(text: &str, name: &str, opts: &ReadOptions) -> Result<Edit> {
     Ok(edit)
 }
 
-fn blank_clip(name: &str, media: usize, rec_in: i64, rec_out: i64) -> Clip {
+pub(crate) fn blank_clip(name: &str, media: usize, rec_in: i64, rec_out: i64) -> Clip {
     Clip {
         name: name.into(),
         reel: None,
@@ -309,25 +312,7 @@ fn read_interchange(text: &str, format: Format, name: &str, base: Option<&str>) 
                 });
                 let from = tr.from.and_then(|i| ids.get(&i)).copied();
                 let to = tr.to.and_then(|i| ids.get(&i)).copied();
-                match to {
-                    Some(i) => {
-                        let head = clips[i].rec_in - start;
-                        clips[i].extend_head(head, rate);
-                        clips[i].fade_in = end - start;
-                        clips[i].transition = Some(name);
-                        if let Some(o) = from {
-                            let tail = end - clips[o].rec_out;
-                            clips[o].extend_tail(tail, rate);
-                        }
-                    }
-                    None => {
-                        if let Some(o) = from {
-                            let tail = end - clips[o].rec_out;
-                            clips[o].extend_tail(tail, rate);
-                            clips[o].fade_out = end - start;
-                        }
-                    }
-                }
+                join_cut(&mut clips, from, to, start, end, name, rate);
             }
             tracks.push(Track { enabled: t.enabled, clips });
         }
@@ -346,7 +331,25 @@ fn read_interchange(text: &str, format: Format, name: &str, base: Option<&str>) 
     Ok(edit)
 }
 
-fn nearest(rate: FrameRate, t: Tick) -> i64 {
+/// Put a transition from `start` to `end` between two clips of a track, or at one's edge: both run
+/// for its whole length.
+pub(crate) fn join_cut(clips: &mut [Clip], from: Option<usize>, to: Option<usize>, start: i64, end: i64, name: String, rate: FrameRate) {
+    if let Some(i) = to {
+        let head = clips[i].rec_in - start;
+        clips[i].extend_head(head, rate);
+        clips[i].fade_in = end - start;
+        clips[i].transition = Some(name);
+    }
+    if let Some(o) = from {
+        let tail = end - clips[o].rec_out;
+        clips[o].extend_tail(tail, rate);
+        if to.is_none() {
+            clips[o].fade_out = end - start;
+        }
+    }
+}
+
+pub(crate) fn nearest(rate: FrameRate, t: Tick) -> i64 {
     rate.frame_at(rate.snap_nearest(t))
 }
 

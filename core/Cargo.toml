@@ -9,7 +9,10 @@ publish.workspace = true
 [dependencies]
 craft-timeline.workspace = true
 craft-aaf.workspace = true
+craft-prproj.workspace = true
 ocio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-roxmltree = "0.20"
+roxmltree = "0.21"
+base64 = "0.23"
+flate2 = "1"

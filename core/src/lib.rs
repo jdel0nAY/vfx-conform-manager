@@ -10,6 +10,7 @@ pub mod media;
 pub mod model;
 pub mod preflight;
 pub mod prep;
+mod prproj;
 pub mod read;
 pub mod refcheck;
 pub mod render;
