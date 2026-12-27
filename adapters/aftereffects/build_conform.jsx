@@ -177,6 +177,7 @@
         }
         if (l.rotation) { animate(transform.property("ADBE Rotate Z"), l.rotation, info, 1); }
         if (l.opacity) { animate(transform.property("ADBE Opacity"), l.opacity, info, 1); }
+        if (l.blend) { layer.blendingMode = BlendingMode[l.blend]; }
         for (i = 0; i < l.markers.length; i++) {
             marker = new MarkerValue(l.markers[i]);
             layer.property("ADBE Marker").setValueAtTime(seconds(l.inFrame + i, info), marker);

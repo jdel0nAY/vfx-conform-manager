@@ -80,7 +80,7 @@ fn open_nests(edit: &Edit, seq: usize, changes: &mut Vec<Change>, depth: usize) 
                 }
             };
             let inner = &edit.sequences[nest];
-            let plain = !c.is_retimed() && c.effects.is_empty() && c.motion.all().next().is_none() && !c.motion.blend && c.fade_in == 0 && c.fade_out == 0;
+            let plain = !c.is_retimed() && c.effects.is_empty() && c.motion.all().next().is_none() && c.motion.blend.is_none() && c.fade_in == 0 && c.fade_out == 0;
             if depth > 16 || inner.rate != s.rate || !plain || (inner.width, inner.height) != (s.width, s.height) {
                 changes.push(Change { frame: c.rec_in, clip: c.name.clone(), what: "nested sequence with its own speed, size or effects; kept as a nest, ask for it rendered or opened".into() });
                 here[0].push(c);
@@ -135,7 +135,7 @@ fn cut(c: &Clip, a: i64, b: i64, s: &Sequence) -> Clip {
 fn covers_frame(edit: &Edit, s: &Sequence, c: &Clip) -> bool {
     let m = &edit.media[c.media];
     if matches!(m.kind, MediaKind::Color(_)) {
-        return c.effects.is_empty() && !c.motion.blend && c.motion.all().next().is_none();
+        return c.effects.is_empty() && c.motion.blend.is_none() && c.motion.all().next().is_none();
     }
     // Only a file that was looked at is known to be solid; a nest or an offline clip may not be.
     let Some(p) = m.link.as_ref().map(|l| &l.probe).filter(|p| m.is_file() && !p.alpha && p.width > 0 && p.height > 0) else { return false };
@@ -143,7 +143,7 @@ fn covers_frame(edit: &Edit, s: &Sequence, c: &Clip) -> bool {
     let fills = if c.fit { same_shape } else { p.width >= s.width && p.height >= s.height };
     let grown = c.motion.scale.as_ref().is_none_or(|a| a.keys.is_empty() && a.value[0] >= 100.0 && a.value[1] >= 100.0);
     // An effect may be a key or a mask.
-    fills && grown && c.effects.is_empty() && !c.motion.blend && c.motion.opacity.is_none() && c.motion.position.is_none() && c.motion.rotation.is_none()
+    fills && grown && c.effects.is_empty() && c.motion.blend.is_none() && c.motion.opacity.is_none() && c.motion.position.is_none() && c.motion.rotation.is_none()
 }
 
 fn drop_hidden(edit: &Edit, s: &Sequence, layers: Vec<Vec<Clip>>, changes: &mut Vec<Change>) -> Vec<Vec<Clip>> {

@@ -395,7 +395,7 @@ fn read_motion(ti: &ix::TrackItem, c: &mut Clip) {
             }
             OPACITY if e.enabled => {
                 c.motion.opacity = number(e, "opacity").filter(|a| !(a.keys.is_empty() && a.value[0] == 100.0));
-                c.motion.blend = e.param("blend").and_then(|p| p.value.as_f64()).is_some_and(|v| v != 0.0);
+                c.motion.blend = e.param("blend").and_then(|p| p.value.as_f64()).filter(|v| *v != 0.0).map(|v| BLEND_NUMBERS.iter().position(|n| f64::from(*n) == v).map_or("other", |i| BLENDS[i]).into());
             }
             MOTION | OPACITY | TIME_REMAP => {}
             other if e.enabled => c.effects.push(other.strip_prefix(FOREIGN).unwrap_or(other).into()),
@@ -410,6 +410,9 @@ fn anim(p: &ix::Param, get: impl Fn(&ix::ParamValue) -> Option<[f64; 2]>) -> Opt
     let value = get(&p.value).or(keys.first().map(|k| k.1))?;
     Some(Anim { value, keys, eased })
 }
+
+/// The numbers craft-timeline gives the modes of [`BLENDS`].
+pub(crate) const BLEND_NUMBERS: [u32; 10] = [2, 3, 7, 8, 10, 12, 13, 14, 19, 21];
 
 /// Resolve writes a Crop of zero on every clip, and Premiere a Distort that does nothing. Leave those
 /// out, so an effect that is reported is one that does something.

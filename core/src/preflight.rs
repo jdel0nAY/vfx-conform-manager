@@ -21,12 +21,36 @@ pub struct Flag {
     pub action: String,
 }
 
-/// Flags for a sequence and the sequences nested in it, for After Effects.
-pub fn check(edit: &Edit, seq: usize) -> Vec<Flag> {
-    check_from(edit, seq, &mut vec![seq])
+/// Where an edit goes next. The same edit can be fine for one and risky for another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum App {
+    #[default]
+    Ae,
+    Premiere,
+    Resolve,
 }
 
-fn check_from(edit: &Edit, seq: usize, seen: &mut Vec<usize>) -> Vec<Flag> {
+impl App {
+    pub const ALL: [App; 3] = [App::Ae, App::Premiere, App::Resolve];
+    pub fn name(self) -> &'static str {
+        match self {
+            App::Ae => "After Effects",
+            App::Premiere => "Premiere",
+            App::Resolve => "Resolve",
+        }
+    }
+}
+
+/// Flags for a sequence and the sequences nested in it, for one app.
+pub fn check(edit: &Edit, seq: usize, app: App) -> Vec<Flag> {
+    check_from(edit, seq, app, &mut vec![seq])
+}
+
+fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<Flag> {
+    // Premiere and Resolve get a Final Cut XML; After Effects gets a script that builds the comp.
+    let ae = app == App::Ae;
+    let to = |script: &'static str, xml: &'static str| if ae { script } else { xml };
     let s = &edit.sequences[seq];
     let mut out = Vec::new();
     let mut whole = |level, what: String, action: &str| out.push(Flag { level, track: 0, frame: 0, clip: String::new(), what, action: action.into() });
@@ -54,39 +78,44 @@ fn check_from(edit: &Edit, seq: usize, seen: &mut Vec<usize>) -> Vec<Flag> {
         if c.ramp {
             flag(Level::Risky, "Speed ramp".into(), "A constant speed is used; rebuild the ramp against the reference, or ask for the shot rendered");
         } else if c.reverse {
-            flag(Level::WillChange, format!("Plays backwards at {:.1}%", c.speed * 100.0), "Built with time remap keys; check the first and last frame");
+            flag(Level::WillChange, format!("Plays backwards at {:.1}%", c.speed * 100.0), to("Built with time remap keys; check the first and last frame", "Written as a reverse speed; check the first and last frame"));
         } else if c.hold && !edit.media[c.media].still {
-            flag(Level::WillChange, "Freeze frame".into(), "Built with a time remap key");
+            flag(Level::WillChange, "Freeze frame".into(), to("Built with a time remap key", "Written as a speed of 0%; check which frame is held"));
         } else if c.is_retimed() && !edit.media[c.media].still {
-            flag(Level::WillChange, format!("Speed {:.2}%", c.speed * 100.0), "Built with time remap keys; frame blending or optical flow is not carried");
+            flag(Level::WillChange, format!("Speed {:.2}%", c.speed * 100.0), to("Built with time remap keys; frame blending or optical flow is not carried", "Written as a constant speed; frame blending or optical flow is not carried"));
         }
         for e in &c.effects {
-            flag(Level::Risky, if e.is_empty() { "Unnamed effect".into() } else { format!("Effect \"{e}\"") }, "Left out; the layer has a marker with its name");
+            flag(Level::Risky, if e.is_empty() { "Unnamed effect".into() } else { format!("Effect \"{e}\"") }, to("Left out; the layer has a marker with its name", "Left out; put it back by hand, or ask for the shot rendered"));
         }
         if let Some(t) = c.transition.as_ref().filter(|t| !matches!(t.as_str(), "Cross Dissolve" | "Film Dissolve")) {
             flag(Level::WillChange, format!("Transition \"{t}\""), "Built as a plain dissolve");
         }
-        if c.motion.blend {
-            flag(Level::WillChange, "Blending mode".into(), "Set to Normal");
+        match c.motion.blend.as_deref() {
+            Some("other") => flag(Level::Risky, "A blending mode with no equivalent".into(), "Set to Normal, so it hides what is under it"),
+            Some(b) => flag(Level::WillChange, format!("Blending mode \"{b}\""), to("Set on the layer; in a comp that mixes in linear light it looks different", "Written in the XML; check the picture")),
+            None => {}
+        }
+        if !ae && c.motion.scale.iter().flat_map(|a| a.keys.iter().map(|k| k.1).chain([a.value])).any(|v| (v[0] - v[1]).abs() > 0.01) {
+            flag(Level::Risky, "Width and height are scaled apart".into(), "The XML has one scale for both; the width is used. Set the height by hand");
         }
         if c.motion.all().any(|a| a.eased) {
-            flag(Level::WillChange, "Eased motion keys".into(), "Built with straight keys");
+            flag(Level::WillChange, "Eased motion keys".into(), "The keys come through with straight lines between them");
         }
-        if (c.fade_in > 0 || c.fade_out > 0) && c.motion.opacity.is_some() {
+        if ae && (c.fade_in > 0 || c.fade_out > 0) && c.motion.opacity.is_some() {
             flag(Level::WillChange, "Opacity and a fade on the same shot".into(), "The fade is built; the clip opacity is left out");
         }
         let m = &edit.media[c.media];
         match &m.kind {
-            MediaKind::Generator(g) => flag(Level::Risky, format!("Title or generator \"{g}\""), "An empty placeholder is used"),
+            MediaKind::Generator(g) => flag(Level::Risky, format!("Title or generator \"{g}\""), to("An empty placeholder is used", "Left out; it is in the reference movie")),
             MediaKind::Nested(n) => {
                 if *n < edit.sequences.len() && !seen.contains(n) {
                     seen.push(*n);
-                    inside.extend(check_from(edit, *n, seen).into_iter().filter(|f| f.track > 0).map(|f| Flag { track: track + 1, frame: c.cut, clip: format!("{} > {}", c.name, f.clip), ..f }));
+                    inside.extend(check_from(edit, *n, app, seen).into_iter().filter(|f| f.track > 0).map(|f| Flag { track: track + 1, frame: c.cut, clip: format!("{} > {}", c.name, f.clip), ..f }));
                 }
                 if let Some(inner) = edit.sequences.get(*n)
                     && inner.rate != s.rate
                 {
-                    flag(Level::WillChange, format!("Nested sequence at {} in {}", fps(inner.rate), fps(s.rate)), "Kept as a pre-comp; check the frames");
+                    flag(Level::WillChange, format!("Nested sequence at {} in {}", fps(inner.rate), fps(s.rate)), to("Kept as a pre-comp; check the frames", "Kept as a nest; check the frames"));
                 }
             }
             MediaKind::File if !m.still => {

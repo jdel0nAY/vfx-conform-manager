@@ -278,7 +278,7 @@ fn trouble_inside_a_nest_is_flagged() {
     inner.effects.push("Ultra Key".into());
     inner.ramp = true;
     let e = edit(vec![seq("S", vec![vec![clip(1, 0, 50, 0)]]), seq("N", vec![vec![inner]])], vec![media("a.mov", false), Media::new(MediaKind::Nested(1), "Nest")]);
-    let flags = preflight::check(&e, 0);
+    let flags = preflight::check(&e, 0, App::Ae);
     assert_eq!(flags.iter().filter(|f| f.level == preflight::Level::Risky && f.clip == "c1 > c0").count(), 2, "{flags:?}");
 }
 
@@ -362,9 +362,9 @@ fn relinking_to_a_trimmed_copy_takes_the_animated_move_along() {
 #[test]
 fn the_movie_check_sees_the_cuts_under_see_through_layers() {
     let mut glow = clip(4, 0, 90, 0);
-    glow.motion.blend = true;
+    glow.motion.blend = Some("screen".into());
     let mut dust = clip(5, 40, 60, 0);
-    dust.motion.blend = true;
+    dust.motion.blend = Some("screen".into());
     let mut matte = clip(6, 0, 90, 0);
     matte.effects = vec!["Track matte".into()];
     let mut haze = clip(7, 0, 90, 0);

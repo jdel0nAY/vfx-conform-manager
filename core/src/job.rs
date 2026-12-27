@@ -29,7 +29,8 @@ struct Movie {
 /// What the checks say about one sequence.
 #[derive(Default)]
 struct Facts {
-    flags: Vec<Flag>,
+    /// For each app, in the order of [`App::ALL`].
+    flags: [Vec<Flag>; 3],
     cuts: Option<RefReport>,
     pictures: Vec<(Clip, f64)>,
 }
@@ -73,6 +74,8 @@ pub struct Job {
     pub edit: Arc<Edit>,
     /// The sequence being looked at.
     pub seq: usize,
+    /// The app the checks are for.
+    app: App,
     /// For each sequence, the file it came from.
     from: Vec<usize>,
     media: Option<PathBuf>,
@@ -134,7 +137,7 @@ impl Job {
     pub fn open(paths: &[PathBuf], asked: ReadOptions) -> Result<Job> {
         let (received, from) = read_all(paths, &asked)?;
         let silent = (received.rate_guessed || asked.rate.is_some(), received.size_guessed || asked.size.is_some());
-        let mut job = Job { paths: paths.into(), asked, silent, plain: Arc::default(), edit: Arc::default(), received, seq: 0, from, media: None, link: None, notes: vec![], shots: vec![], renders: vec![], handles: 8, picks: BTreeMap::new(), swaps: vec![], new_flags: vec![], movies: BTreeMap::new(), facts: vec![], color: Color::new()?, looks: Arc::default(), color_flags: vec![] };
+        let mut job = Job { paths: paths.into(), asked, silent, plain: Arc::default(), edit: Arc::default(), received, seq: 0, app: App::Ae, from, media: None, link: None, notes: vec![], shots: vec![], renders: vec![], handles: 8, picks: BTreeMap::new(), swaps: vec![], new_flags: vec![], movies: BTreeMap::new(), facts: vec![], color: Color::new()?, looks: Arc::default(), color_flags: vec![] };
         job.seq = job.main_sequences().first().copied().or(job.received.sequences.iter().position(|s| s.duration() > 0)).ok_or("this file has no picture edit in it")?;
         job.refresh()?;
         Ok(job)
@@ -446,8 +449,12 @@ impl Job {
         (self.looks, self.color_flags) = (Arc::new(looks), flags);
     }
     /// Everything the checks say about a sequence, worst first.
-    fn flags(&self, seq: usize) -> Vec<&Flag> {
-        let mut all: Vec<&Flag> = self.facts[seq].flags.iter().chain(&self.color_flags[seq]).collect();
+    /// The app the checks shown are for.
+    pub fn set_app(&mut self, app: App) {
+        self.app = app;
+    }
+    fn flags(&self, seq: usize, app: App) -> Vec<&Flag> {
+        let mut all: Vec<&Flag> = self.facts[seq].flags[app as usize].iter().chain(&self.color_flags[seq]).collect();
         all.sort_by(|a, b| b.level.cmp(&a.level).then(a.frame.cmp(&b.frame)).then(a.track.cmp(&b.track)));
         all
     }
@@ -476,14 +483,15 @@ impl Job {
     }
     fn look_with(&self, seq: usize, new: Vec<Flag>) -> Facts {
         let s = &self.edit.sequences[seq];
-        let mut facts = Facts { flags: new, ..Default::default() };
-        facts.flags.extend(preflight::check(&self.edit, seq));
-        facts.flags.sort_by(|a, b| b.level.cmp(&a.level).then(a.frame.cmp(&b.frame)).then(a.track.cmp(&b.track)));
-        if self.paths.len() > 1 {
-            // Remarks about one file do not belong to the others.
-            let others: Vec<String> = self.paths.iter().enumerate().filter(|(n, _)| *n != self.from[seq]).map(|(_, p)| format!("{}: ", file_name(&p.to_string_lossy()))).collect();
-            facts.flags.retain(|f| f.track > 0 || !others.iter().any(|o| f.what.starts_with(o.as_str())));
-        }
+        // Remarks about one file do not belong to the others.
+        let others: Vec<String> = self.paths.iter().enumerate().filter(|(n, _)| self.paths.len() > 1 && *n != self.from[seq]).map(|(_, p)| format!("{}: ", file_name(&p.to_string_lossy()))).collect();
+        let flags = App::ALL.map(|app| {
+            let mut all = new.clone();
+            all.extend(preflight::check(&self.edit, seq, app));
+            all.retain(|f| f.track > 0 || !others.iter().any(|o| f.what.starts_with(o.as_str())));
+            all
+        });
+        let mut facts = Facts { flags, ..Default::default() };
         if let Some(m) = self.movies.get(&seq).filter(|m| !m.frames.is_empty() && same_rate(m.probe.rate, s.rate)) {
             let hint = m.probe.start_tc.map(|tc| s.start_tc - tc).filter(|o| *o >= 0 && *o < m.frames.len() as i64);
             let r = refcheck::compare(&self.edit, s, &m.frames, hint);
@@ -528,7 +536,7 @@ impl Job {
     }
 
     /// Everything known about one sequence, as text.
-    pub fn report(&self, seq: usize) -> String {
+    pub fn report(&self, seq: usize, app: App) -> String {
         let facts = &self.facts[seq];
         let mut t = String::new();
         let s = &self.edit.sequences[seq];
@@ -570,9 +578,9 @@ impl Job {
             let _ = writeln!(t, "\nColor: seen through {}{}", self.color.view, self.color.config.as_ref().map(|c| format!(", config {}", file_name(c))).unwrap_or_default());
             spaces.iter().for_each(|((s, why), n)| { let _ = writeln!(t, "  {n:>4}  {s} ({why})"); });
         }
-        let flags = self.flags(seq);
+        let flags = self.flags(seq, app);
         let count = |l| flags.iter().filter(|f| f.level == l).count();
-        let _ = writeln!(t, "\nCheck for After Effects: {} risky, {} will change", count(Level::Risky), count(Level::WillChange));
+        let _ = writeln!(t, "\nCheck for {}: {} risky, {} will change", app.name(), count(Level::Risky), count(Level::WillChange));
         for f in flags {
             let place = if f.track == 0 { "whole edit".into() } else { format!("V{} {} {}", f.track, s.tc(f.frame), f.clip) };
             let _ = writeln!(t, "  {}  {place}: {}. {}", if f.level == Level::Risky { "RISKY " } else { "change" }, f.what, f.action);
@@ -669,7 +677,45 @@ impl Job {
         let script = ae::script(&edit, seqs, title, &references, color.as_ref().map(|c| &c.0))?;
         let file = dir.join(format!("{name}_{version}_build.jsx"));
         write_new(&file, &script)?;
-        write_new(&dir.join(format!("{name}_{version}_check.txt")), &seqs.iter().map(|i| self.report(*i)).collect::<Vec<_>>().join("\n\n"))?;
+        write_new(&dir.join(format!("{name}_{version}_check.txt")), &seqs.iter().map(|i| self.report(*i, App::Ae)).collect::<Vec<_>>().join("\n\n"))?;
+        Ok(Written { dir, file, version, summary: String::new() })
+    }
+    /// The sequences `seqs` for one app: a script for After Effects and Resolve, an XML for Premiere.
+    pub fn write_for(&self, app: App, root: &Path, seqs: &[usize], every: bool) -> Result<Written> {
+        if app == App::Ae {
+            return self.write_ae(root, seqs, every);
+        }
+        self.chosen(seqs)?;
+        let mut edit = (*self.edit).clone();
+        for l in edit.media.iter_mut().filter_map(|m| m.link.as_mut()) {
+            l.path = absolute(Path::new(&l.path))?;
+        }
+        // Anything wrong shows before a folder is made.
+        seqs.iter().try_for_each(|i| write::xml(&edit, &edit.sequences[*i], "").map(drop))?;
+        self.keep_received(root)?;
+        let (dir, version) = next_version(&root.join(app.name()))?;
+        let name = if seqs.len() == 1 { self.title(seqs[0]) } else { self.name() };
+        let (mut made, mut check) = (Vec::new(), String::new());
+        for i in seqs {
+            let title = format!("{}_{version}", self.title(*i));
+            let file = dir.join(format!("{title}.xml"));
+            let (xml, lost) = write::xml(&edit, &edit.sequences[*i], &title)?;
+            write_new(&file, &xml)?;
+            let _ = writeln!(check, "{}", self.report(*i, app));
+            lost.iter().for_each(|l| { let _ = writeln!(check, "  XML: {l}"); });
+            check.push('\n');
+            made.push((*i, title, absolute(&file)?.replace('\\', "/")));
+        }
+        write_new(&dir.join(format!("{name}_{version}_check.txt")), &check)?;
+        let file = if app == App::Resolve {
+            let file = dir.join(format!("{name}_{version}_import.lua"));
+            write_new(&file, &resolve::script(&edit, &made, &absolute(&file)?.replace('\\', "/")))?;
+            file
+        } else if made.len() == 1 {
+            dir.join(format!("{}.xml", made[0].1))
+        } else {
+            dir.clone()
+        };
         Ok(Written { dir, file, version, summary: String::new() })
     }
     fn chosen(&self, seqs: &[usize]) -> Result<()> {
@@ -755,7 +801,7 @@ impl Job {
             }
             None => t.push_str("  no reference movie: give the footage or the editor's movie to get one\n"),
         }
-        write_new(&dir.join(format!("{title}_report.txt")), &format!("{}{t}", self.report(seq)))?;
+        write_new(&dir.join(format!("{title}_report.txt")), &format!("{}{t}", self.report(seq, App::Resolve)))?;
         Ok(t)
     }
 
@@ -826,7 +872,7 @@ impl Job {
                 items.push(Item { kind: "change", track: 0, frame: 0, tc: String::new(), clip: String::new(), what: n.clone(), action: String::new() });
             }
         }
-        for f in self.flags(self.seq) {
+        for f in self.flags(self.seq, self.app) {
             items.push(Item { kind: level(f.level), track: f.track, frame: f.frame, tc: if f.track > 0 { s.tc(f.frame) } else { String::new() }, clip: f.clip.clone(), what: f.what.clone(), action: f.action.clone() });
         }
         if let Some(r) = &facts.cuts {
@@ -874,13 +920,14 @@ impl Job {
                     nested: s.nested,
                     empty: s.duration() == 0,
                     length: timecode(s.duration(), s.rate, false),
-                    risky: self.flags(i).iter().filter(|f| f.level == Level::Risky).count(),
+                    risky: self.flags(i, self.app).iter().filter(|f| f.level == Level::Risky).count(),
                     missing: if self.link.is_some() { s.clips().filter(|(_, c)| missing(c)).count() } else { 0 },
                     reference: self.movies.contains_key(&i),
                     off: f.cuts.as_ref().map_or(0, |r| r.count(|c| *c != CutState::Ok)) + f.pictures.iter().filter(|p| p.1 < ALIKE).count(),
                 }
             }).collect(),
             seq: self.seq,
+            app: self.app,
             size: format!("{}x{}", s.width, s.height),
             fps: fps(s.rate),
             rate: s.rate.as_f64(),
@@ -932,6 +979,7 @@ pub struct View {
     pub format: String,
     pub sequences: Vec<SeqView>,
     pub seq: usize,
+    pub app: App,
     pub size: String,
     pub fps: String,
     pub rate: f64,

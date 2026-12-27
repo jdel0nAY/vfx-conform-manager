@@ -139,6 +139,9 @@ fn layer(edit: &Edit, s: &Sequence, c: &Clip, item: usize, track_on: bool) -> Va
         "comment": match c.src_tc { Some(tc) => format!("vcm {} src {}", c.name, timecode(tc, s.rate, s.drop)), None => format!("vcm {}", c.name) },
         "markers": markers(c),
     });
+    if let Some(b) = c.motion.blend.as_ref().filter(|b| BLENDS.contains(&b.as_str())) {
+        v["blend"] = json!(match b.as_str() { "softlight" => "SOFT_LIGHT".into(), "hardlight" => "HARD_LIGHT".into(), b => b.to_uppercase() });
+    }
     if c.is_retimed() && !m.still {
         v["remap"] = json!(remap(c, s.rate, file_rate));
     } else {

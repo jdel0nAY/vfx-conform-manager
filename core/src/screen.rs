@@ -1,7 +1,7 @@
 //! One picture of the edit at one frame, as After Effects will build it: layers, dissolves, moves and
 //! nests, but no effects and no blend modes. For looking at; nothing here is written out.
 use crate::Result;
-use crate::ae::comp_frame;
+use crate::compare::value;
 use crate::develop::{Develop, Looks};
 use crate::media::{Frames, matrix};
 use crate::model::*;
@@ -291,22 +291,6 @@ impl Place {
                     under[3] = (all * 255.0).round() as u8;
                 }
             }
-        }
-    }
-}
-
-/// An animated value at sequence frame `f`: straight lines between keys, held outside them.
-fn value(a: &Anim, c: &Clip, f: i64, rate: FrameRate) -> [f64; 2] {
-    let mut keys: Vec<(f64, [f64; 2])> = a.keys.iter().map(|(t, v)| (comp_frame(c, *t, rate), *v)).collect();
-    keys.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let f = f as f64;
-    match keys.iter().position(|k| k.0 > f) {
-        None => keys.last().map_or(a.value, |k| k.1),
-        Some(0) => keys[0].1,
-        Some(i) => {
-            let ((t0, v0), (t1, v1)) = (keys[i - 1], keys[i]);
-            let u = (f - t0) / (t1 - t0);
-            [v0[0] + (v1[0] - v0[0]) * u, v0[1] + (v1[1] - v0[1]) * u]
         }
     }
 }

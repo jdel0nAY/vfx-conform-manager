@@ -25,7 +25,7 @@ fn wild_files() {
         match read_edit(&p, &ReadOptions::default()) {
             Err(e) => println!("ERR {}: {e}", p.file_name().unwrap().to_string_lossy()),
             Ok(e) => for (i, s) in e.sequences.iter().enumerate() {
-                let f = preflight::check(&e, i);
+                let f = preflight::check(&e, i, App::Ae);
                 println!("{} | {} {}x{} {:.2} | t{} c{} f{} | flags {}", p.file_name().unwrap().to_string_lossy(), s.name, s.width, s.height, s.rate.as_f64(), s.tracks.len(), s.clips().count(), s.duration(), f.len());
                 for x in f.iter().take(6) { println!("      {:?} V{} {} {} {}", x.level, x.track, s.tc(x.frame), x.clip, x.what); }
             }

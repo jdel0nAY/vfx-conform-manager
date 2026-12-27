@@ -80,7 +80,16 @@ fn comps_layers_and_switches() {
     assert_eq!((s.rate.num, s.rate.den, s.width, s.height, clip(&e, "230").rec_out), (24000, 1001, 1920, 1080, 120));
     assert_eq!((comp(&e, "229").rate.num, comp(&e, "327").start_tc), (30000, 100));
     assert_eq!((clip(&e, "019").rec_in, clip(&e, "021").rec_in), (25, 13));
-    assert!(clip(&e, "016").motion.blend && !clip(&e, "019").motion.blend);
+    assert_eq!((clip(&e, "016").motion.blend.as_deref(), clip(&e, "019").motion.blend.as_deref()), (Some("multiply"), None));
+    // One solid per mode, named after it.
+    for (_, c) in comp(&e, "906").clips().filter(|c| c.1.name != "S") {
+        let want = match c.name.to_lowercase().as_str() {
+            "normal" => None,
+            n if BLENDS.contains(&n) => Some(n.to_string()),
+            _ => Some("other".into()),
+        };
+        assert_eq!(c.motion.blend, want, "{}", c.name);
+    }
     // The null is a parent, not a shot.
     assert_eq!(comp(&e, "022").clips().count(), 1);
     // The layer used as a matte is switched off by After Effects.

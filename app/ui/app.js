@@ -51,7 +51,7 @@ function take(r) {
   filesOn.clear(); spacesOn.clear(); chose = false; anchor = {};
   show(other);
 }
-const lock = () => { for (const id of ["open", "open0", "all", "media", "media-x", "shots", "shots-x", "keep", "auto", "again", "which", "ref", "ref-x", "color", "look", "ocio", "ocio-x", "ae", "prep", "fps", "wpx", "hpx", "same", "out"]) $(id).disabled = busy; document.querySelectorAll("#seqlist button,#seqlist input").forEach(b => b.disabled = busy || b.dataset.empty === "1"); document.querySelectorAll("#rows select").forEach(b => b.disabled = busy); if (!busy) counts(); canSwap(); canSay(); };
+const lock = () => { for (const id of ["open", "open0", "all", "media", "media-x", "shots", "shots-x", "keep", "auto", "again", "which", "ref", "ref-x", "color", "look", "ocio", "ocio-x", "target", "build", "prep", "fps", "wpx", "hpx", "same", "out"]) $(id).disabled = busy; document.querySelectorAll("#seqlist button,#seqlist input").forEach(b => b.disabled = busy || b.dataset.empty === "1"); document.querySelectorAll("#rows select").forEach(b => b.disabled = busy); if (!busy) counts(); canSwap(); canSay(); };
 function progress(done, total) {
   if (!busy) return;
   $("status").lastElementChild.style.width = total > 0 ? Math.min(100, done / total * 100) + "%" : "0";
@@ -121,8 +121,8 @@ function counts() {
   $("all").checked = main.length > 0 && main.every(i => ticks.has(i)); $("all").indeterminate = n > 0 && !$("all").checked;
   $("ticked").textContent = `${n} of ${v.sequences.filter(s => !s.empty).length} sequences go out`;
   const many = v.sequences.filter(s => !s.empty).length > 1;
-  $("ae").textContent = many ? `Build ${n} for After Effects` : "Build for After Effects"; $("prep").textContent = many ? `Prep ${n}` : "Prep package";
-  $("ae").disabled = $("prep").disabled = busy || !n;
+  $("target").value = v.app; $("build").textContent = many ? `Build ${n}` : "Build"; $("prep").textContent = many ? `Prep ${n}` : "Prep package";
+  $("build").disabled = $("prep").disabled = busy || !n;
 }
 function source(id, name, path, hint, fact, good) {
   const b = $(id), [, text, state] = b.children;
@@ -554,7 +554,10 @@ $("out").onclick = async () => { const [p] = await call("pick", { what: "folder"
 $("more").onclick = e => { const o = $("options"); o.hidden = !o.hidden; e.currentTarget.setAttribute("aria-expanded", !o.hidden); };
 const chosen = () => [...ticks].sort((a, b) => a - b);
 const wrote = (r, text) => r && status(text.replace("#", r.version), "done", "Show", () => call("show_last").catch(e => status("Could not open the folder: " + e, "bad", "Close", () => status(""))));
-$("ae").onclick = async () => wrote(await run("Writing the script", "build_ae", { seqs: chosen(), out, every }), "Script # is ready. In After Effects: File > Scripts > Run Script File.");
+// Each app has its own risks, so the checks follow it.
+$("target").onchange = e => update("Checking", "set_app", { target: e.target.value });
+const READY = { ae: "Script # is ready. In After Effects: File > Scripts > Run Script File.", premiere: "XML # is ready. In Premiere: File > Import.", resolve: "Script # is ready. The first lines of the .lua say how to run it in Resolve." };
+$("build").onclick = async () => { const target = v.app; wrote(await run("Writing the files", "build", { target, seqs: chosen(), out, every }), READY[target]); };
 $("prep").onclick = async () => wrote(await run("Making the package and reference movies", "build_prep", { seqs: chosen(), out, prefix: $("prefix").value || "SH", handles: +$("handles").value || 0 }, true), "Package # is ready.");
 
 // ---- drops: an edit opens, a movie is the reference, a folder is the footage and the next one new shots ----

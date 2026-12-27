@@ -90,7 +90,7 @@ fn changes_at(frames: &[Vec<u8>], f: i64) -> bool {
 fn see_through(edit: &Edit, c: &Clip) -> bool {
     let m = &edit.media[c.media];
     let cuts_out = |e: &String| ["matte", "mask", "key", "extract", "choker"].iter().any(|w| e.to_lowercase().contains(w));
-    matches!(m.kind, MediaKind::Generator(_)) || m.link.as_ref().is_some_and(|l| l.probe.alpha) || c.motion.blend || c.motion.opacity.is_some() || c.effects.iter().any(cuts_out)
+    matches!(m.kind, MediaKind::Generator(_)) || m.link.as_ref().is_some_and(|l| l.probe.alpha) || c.motion.blend.is_some() || c.motion.opacity.is_some() || c.effects.iter().any(cuts_out)
 }
 
 /// The hard cuts of a sequence: where the topmost solid picture changes shot.

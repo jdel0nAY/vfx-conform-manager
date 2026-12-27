@@ -116,7 +116,7 @@ fn anchor_width_opacity_and_blend() {
 
     let e = read("feature_opacity_screen_strict");
     let m = &e.sequences[0].tracks[1].clips[0].motion;
-    assert_eq!((m.opacity.as_ref().unwrap().value, m.blend), ([50.0; 2], false));
+    assert_eq!((m.opacity.as_ref().unwrap().value, m.blend.as_deref()), ([50.0; 2], None));
 }
 
 #[test]

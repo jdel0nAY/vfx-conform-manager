@@ -1,13 +1,13 @@
 # VFX Conform Manager
 
-Any edit in, checked and relinked, then built in After Effects or written out as a clean conform package.
+Any edit in, checked and relinked, then built in After Effects, handed to Premiere or Resolve, or written out as a clean conform package.
 
 ![The wide window: a split of edit and reference over a timeline with thumbnails](docs/timeline.png)
 
 **Where it stands, December 2026**
-- **Works:** EDL, XML, AAF, OTIO, Premiere and After Effects projects in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects or a clean conform package out.
+- **Works:** EDL, XML, AAF, OTIO, Premiere and After Effects projects in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects, Premiere, Resolve or a clean conform package out, and a comparison of what comes back.
 - **Tested in the real After Effects 26.5:** every frame right in every test edit, and 159 of 160 test colors ([how, and what the last one is](VERIFY.md)).
-- **Not yet:** a real job, Premiere and Resolve as outputs, updating the other apps when one saves, EXR pulls. There is no download yet; see [Build](#build).
+- **Not yet:** a real job, the Premiere and Resolve files in the real applications (they pass every check outside them), updating the other apps when one saves, EXR pulls. There is no download yet; see [Build](#build).
 
 Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. If the edit does not say its size or frame rate, set them at the top. **Timeline** switches between the wide window and a small panel. The wide one has a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
 
@@ -34,7 +34,7 @@ A file with several sequences, or several files dropped together (one list per r
 - A graded Rec.709 or sRGB file stays exactly as it is. Source files are never changed.
 - **After Effects** is set up the same way, with the original files: 32 bit, OpenColorIO, one effect per clip into ACEScg, and the view on a layer on top. Switch that layer off to render ACEScg. The config goes next to the script and has the short list; with **Show all** ticked it has everything. A clip in a space outside the short list is named, and nothing is built until you tick it.
 
-Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Every push is built and tested on Windows.
+Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Pick the app at the bottom: each has its own risks, so the list follows it. Then build, or make the prep package. Every push is built and tested on Windows.
 
 The same engine runs from the command line:
 
@@ -42,6 +42,10 @@ The same engine runs from the command line:
 vcm list  cut.xml
 vcm check cut.edl --ref cut_ref.mov
 vcm ae    cut.xml --media D:\job\footage --ref cut_ref.mov
+vcm check cut.xml --for resolve
+vcm premiere cut.prproj --media D:\job\footage
+vcm resolve  cut.prproj --media D:\job\footage
+vcm compare  cut.prproj back_from_resolve.xml
 vcm prep  cut.xml --media D:\job\footage
 vcm prep  cut.xml --media D:\job\footage --color "D:\job\footage\b_cam=ARRI LogC4"
 vcm colors LogC
@@ -56,6 +60,10 @@ Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF, OpenT
 
 **ae** writes a script to run in After Effects. It adds one folder to the open project, in one undo step. If the project already holds something and has other color settings, it asks first.
 
+**premiere** writes an XML to import. **resolve** writes the XML and a Lua script for Resolve's console, free or Studio: it sets the frame rate of an empty project, imports, and names every clip that did not land where it should. Nested sequences, colors, clips and tracks that are off, dissolves, constant speeds, moves and the common blending modes go along; what the format has no place for is in the check file.
+
+**compare** puts two cut lists side by side, for instance the edit you sent and the one that came back: what plays when, from which source frame, how fast, where the picture sits and what is in front. It prints every difference.
+
 ## An edit that only exists in After Effects
 Open the `.aep` itself: each comp that is not inside another one is listed as a sequence. Cuts, layer order, stretch, freezes, reverse, moves with their parents, opacity, pre-comps and file paths come through.
 
@@ -69,6 +77,7 @@ cargo build --release -p vcm-app --features custom-protocol        the window, v
 The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windows 11), `libwebkit2gtk-4.1-dev` on Linux.
 
 ## Limits today
+- For Premiere and Resolve the XML has one scale for width and height, whole-frame keys with straight lines between them, ten blending modes and no effects, titles, ramps or sound.
 - AAF: speed changes and effects cannot be read. The check says so for the whole file, not per shot.
 - Final Cut XML speed ramps come through as a constant speed and are flagged on the shot.
 - The movie check looks for a cut wherever the topmost solid picture changes. Layers with a blending mode, transparency, a matte or a key are taken as see-through, going by their settings and effect names; an offline clip is taken as solid.

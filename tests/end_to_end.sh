@@ -32,6 +32,11 @@ node tests/ae_export.js save tests/ae_odd.jsx "$W/odd.xml" "$W/media" | grep -q 
 "$VCM" check "$W/odd.xml" --media "$W/media" > "$W/odd.log"
 for t in "Ramp: Speed ramp" 'Effect "Curves"' 'Effect "3D layer"' "width and height" "Blending mode" "Lost shot"; do grep -q "$t" "$W/odd.log" || { echo "not reported: $t"; exit 1; }; done
 # (the rest of the trip, in the real After Effects: tests/ae_run.sh)
+# For Premiere and Resolve: what is written reads back as the same cut list, and a changed list does not.
+for t in premiere resolve; do "$VCM" $t "$W/truth.edl" --media "$W/media" --fps 24 --size 640x360 --out "$W/hand" > /dev/null; done
+for t in Premiere Resolve; do "$VCM" compare "$W/truth.edl" "$W/hand/$t/v001/truth_v001.xml" --fps 24 --size 640x360 | grep -q "The same cut list"; done
+if "$VCM" compare "$W/truth.edl" "$W/ae_edit.xml" --fps 24 --size 640x360 > /dev/null 2>&1; then echo "two different edits compared as the same"; exit 1; fi
+if command -v lua5.1 > /dev/null; then lua5.1 tests/resolve_stand_in.lua "$W"/hand/Resolve/v001/truth_v001_import.lua; fi
 # New shots over the plates: the right file, the right version, the right frames.
 "$PY" tests/make_renders.py "$W/new"
 "$VCM" prep "$W/truth.edl" --media "$W/media" --shots "$W/new/comp" --shots "$W/new/grade" --fps 24 --size 640x360 --out "$W/swap" > "$W/swap.log"

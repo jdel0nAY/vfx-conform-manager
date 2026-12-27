@@ -196,7 +196,7 @@ fn clip(comp: &Comp, l: &Placed, comps: &[Comp], (from, to, on): (i64, i64, bool
         }
     }
     if !adjustment {
-        c.motion.blend = l.head.blend_mode != BlendMode::Normal;
+        c.motion.blend = (l.head.blend_mode != BlendMode::Normal).then(|| BLEND.iter().find(|b| b.0 == l.head.blend_mode.code()).map_or("other", |b| b.1).into());
         let fade = Curve::new(l.transform("ADBE Opacity"), &[100.0], [100.0; 3], 100.0);
         c.motion.opacity = moves(&c, comp, fade.moves(), 0.2, |t| [fade.at(l.own(t))[0]; 2]).filter(|a| !a.keys.is_empty() || a.value[0] != 100.0);
         if expression(l.transform("ADBE Opacity")) {
@@ -242,6 +242,8 @@ fn file(item: &Item, f: &Footage, name: &str, comp: &Comp, edit: &mut Edit, firs
     m
 }
 
+/// The blending modes other formats have too, by the number in the file.
+const BLEND: [(u8, &str); 9] = [(4, "add"), (5, "multiply"), (6, "screen"), (7, "overlay"), (8, "softlight"), (9, "hardlight"), (10, "darken"), (11, "lighten"), (26, "difference")];
 const TICKS: f64 = 254_016_000_000.0;
 
 /// Which source time the clip starts on and how fast it plays.

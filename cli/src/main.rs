@@ -8,13 +8,17 @@ const HELP: &str = "VFX Conform Manager (engine)
 
   vcm list  EDIT...                   sequences in the files
   vcm check EDIT... [options]         what will change or break, before anything is written
-  vcm ae    EDIT... [options]         a script that builds the edit in After Effects
+  vcm ae       EDIT... [options]      a script that builds the edit in After Effects
+  vcm premiere EDIT... [options]      an XML to import in Premiere
+  vcm resolve  EDIT... [options]      an XML and a script that imports and checks it in Resolve
+  vcm compare SENT RETURNED [--seq N,M]  is the edit that came back the same? Names every difference
   vcm colors [WORD]                   color spaces and views; * marks the usual ones
   vcm prep  EDIT... [options]         a clean conform package: EDLs, XML, shot list, reference movies
 
 EDIT is an EDL, Final Cut or Premiere XML, FCPXML, AAF or OTIO file, or a Premiere (.prproj) or After
 Effects (.aep, .aepx) project. Give several to work on them together, such as one list per reel.
 
+  --for APP        for `check`: ae (default), premiere or resolve; each has its own risks
   --seq N,N        which sequences, as numbered by `list` (default: the first), or `all`
   --media PATH     folder with the footage, or any file in it; leave out to work offline
   --shots FOLDER   folder with VFX renders, comps or graded shots to put over the footage; repeat it,
@@ -75,7 +79,7 @@ fn args() -> Result<Args> {
             options.insert("show-all".to_string(), String::new());
             continue;
         }
-        let name = k.strip_prefix("--").filter(|n| ["seq", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles", "color", "view", "ocio"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
+        let name = k.strip_prefix("--").filter(|n| ["seq", "for", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles", "color", "view", "ocio"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
         let value = it.next().ok_or(format!("{k} needs a value"))?;
         match name {
             "ref" => refs.push(value),
@@ -124,9 +128,33 @@ fn run() -> Result<()> {
         }
         return Ok(());
     }
-    if !["check", "ae", "prep"].contains(&a.command.as_str()) {
-        return Err(format!("unknown command {}; see `vcm help`", a.command));
+    if a.command == "compare" {
+        let [sent, back] = &a.edits[..] else { return Err("compare needs two edits: the one sent and the one that came back".into()) };
+        let picks: Vec<Option<usize>> = match opt("seq") {
+            Some(t) => t.split(',').map(|n| n.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).map(Some).ok_or("--seq needs two numbers from `vcm list`, like 1,3")).collect::<std::result::Result<_, _>>()?,
+            None => vec![None, None],
+        };
+        let open = |p: &PathBuf, pick: Option<&Option<usize>>| -> Result<Job> {
+            let mut j = Job::open(std::slice::from_ref(p), known.clone())?;
+            if let Some(i) = pick.copied().flatten() {
+                j.set_sequence(i)?;
+            }
+            Ok(j)
+        };
+        let (x, y) = (open(sent, picks.first())?, open(back, picks.get(1))?);
+        let name = |j: &Job| j.edit.sequences[j.seq].name.clone();
+        println!("{} ({}) against {} ({})", back.display(), name(&y), sent.display(), name(&x));
+        let odd = compare::compare((&x.edit, x.seq), (&y.edit, y.seq));
+        odd.iter().for_each(|d| println!("  {d}"));
+        return if odd.is_empty() { println!("The same cut list."); Ok(()) } else { Err(format!("{} difference(s)", odd.len())) };
     }
+    let app = match if a.command == "check" { opt("for").unwrap_or("ae") } else { &a.command } {
+        "premiere" => App::Premiere,
+        "resolve" => App::Resolve,
+        "ae" | "prep" => App::Ae,
+        other if a.command == "check" => return Err(format!("--for takes ae, premiere or resolve, not {other}")),
+        other => return Err(format!("unknown command {other}; see `vcm help`")),
+    };
     let on = |_: i64, _: i64| true;
     let mut job = Job::open(&a.edits, known)?;
     let seqs: Vec<usize> = match opt("seq") {
@@ -163,13 +191,17 @@ fn run() -> Result<()> {
     }
     for i in &seqs {
         job.set_sequence(*i)?;
-        println!("{}", job.report(*i));
+        println!("{}", job.report(*i, app));
     }
     let root = opt("out").map(PathBuf::from).unwrap_or_else(|| job.default_root());
     match a.command.as_str() {
-        "ae" => {
-            let w = job.write_ae(&root, &seqs, a.options.contains_key("show-all"))?;
-            println!("Wrote {}\nIn After Effects: File > Scripts > Run Script File, then pick the .jsx", w.dir.display());
+        "ae" | "premiere" | "resolve" => {
+            let w = job.write_for(app, &root, &seqs, a.options.contains_key("show-all"))?;
+            println!("Wrote {}\n{}", w.dir.display(), match app {
+                App::Ae => "In After Effects: File > Scripts > Run Script File, then pick the .jsx".to_string(),
+                App::Premiere => "In Premiere: File > Import, then pick the .xml".to_string(),
+                App::Resolve => format!("In Resolve, with a project open: Workspace > Console, pick Lua, then run\n  dofile([[{}]])", std::path::absolute(&w.file).unwrap_or(w.file).display().to_string().replace('\\', "/")),
+            });
         }
         "prep" => {
             let options = prep::PrepOptions { prefix: opt("prefix").unwrap_or("SH").into(), handles };

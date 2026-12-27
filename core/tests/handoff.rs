@@ -1,0 +1,137 @@
+//! An edit handed to Premiere or Resolve comes back the same, or the report has said what cannot.
+use vcm_core::compare::compare;
+use vcm_core::preflight::Level;
+use vcm_core::*;
+
+const FPS: FrameRate = FrameRate::FPS_24;
+
+fn file(name: &str) -> Media {
+    let mut m = Media::new(MediaKind::File, name);
+    m.path = Some(format!("D:\\foot\\{name}"));
+    (m.rate, m.size, m.duration, m.start_tc) = (Some(FPS), Some((3840, 2160)), Some(FPS.tick_of(1000)), Some(86400));
+    m
+}
+fn clip(name: &str, media: usize, a: i64, b: i64, src: i64) -> Clip {
+    Clip { name: name.into(), reel: None, media, rec_in: a, rec_out: b, cut: a, fade_in: 0, fade_out: 0, transition: None, src_in: Some(FPS.tick_of(src)), src_tc: None, speed: 1.0, reverse: false, hold: false, ramp: false, enabled: true, fit: false, motion: Motion::default(), effects: vec![], shot: None }
+}
+fn seq(name: &str, tracks: Vec<Vec<Clip>>) -> Sequence {
+    Sequence { name: name.into(), rate: FPS, width: 1920, height: 1080, start_tc: 86400, drop: false, tracks: tracks.into_iter().map(|clips| Track { enabled: true, clips }).collect(), audio_clips: 0, nested: false }
+}
+fn still(v: [f64; 2]) -> Option<Anim> {
+    Some(Anim { value: v, keys: vec![], eased: false })
+}
+
+/// Everything the XML has a place for, on one timeline.
+fn full() -> Edit {
+    let mut fit = clip("fit", 0, 0, 40, 100);
+    fit.fit = true;
+    let mut next = clip("next", 1, 30, 90, 200);
+    (next.fade_in, next.cut) = (10, 35);
+    let mut back = clip("back", 0, 90, 110, 300);
+    back.reverse = true;
+    let mut fast = clip("fast", 1, 110, 130, 300);
+    fast.speed = 2.0;
+    let mut freeze = clip("freeze", 0, 130, 150, 42);
+    freeze.hold = true;
+    let nest = clip("the nest", 2, 150, 200, 5);
+    let mut off = clip("off", 1, 0, 20, 500);
+    off.enabled = false;
+    let mut glow = clip("glow", 0, 40, 80, 600);
+    glow.motion.blend = Some("screen".into());
+    glow.motion.opacity = still([60.0; 2]);
+    glow.motion.rotation = still([12.0; 2]);
+    glow.motion.position = still([800.0, 500.0]);
+    glow.motion.scale = Some(Anim { value: [50.0; 2], keys: vec![(FPS.tick_of(600), [50.0; 2]), (FPS.tick_of(630), [80.0; 2])], eased: false });
+    let color = clip("slate", 3, 200, 210, 0);
+    let mut black = clip("black", 4, 210, 220, 0);
+    black.fade_out = 5;
+    let mut nest_media = Media::new(MediaKind::Nested(1), "some clip name");
+    nest_media.duration = None;
+    let mut outer = seq("Outer", vec![vec![fit, next, back, fast, freeze, nest, color, black], vec![off, glow], vec![clip("muted", 1, 10, 30, 0)]]);
+    outer.tracks[2].enabled = false;
+    let mut inner = seq("Inner", vec![vec![clip("in a", 0, 0, 20, 300), clip("in b", 1, 20, 60, 700)]]);
+    inner.nested = true;
+    Edit { sequences: vec![outer, inner], media: vec![file("a.mov"), file("b.mov"), nest_media, Media::new(MediaKind::Color([0.5, 0.25, 0.0, 1.0]), "slate"), Media::new(MediaKind::Black, "black")], ..Default::default() }
+}
+fn back(e: &Edit) -> Edit {
+    let (xml, lost) = write::xml(e, &e.sequences[0], "Outer").unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+    read::read_bytes(xml.as_bytes(), Some("xml"), "Outer", None, &ReadOptions::default()).unwrap()
+}
+
+#[test]
+fn the_xml_brings_the_whole_edit_back() {
+    let e = full();
+    let b = back(&e);
+    assert_eq!(compare((&e, 0), (&b, 0)), Vec::<String>::new());
+    assert_eq!(compare((&e, 1), (&b, 1)), Vec::<String>::new());
+    // What is off stays there, still off.
+    let s = &b.sequences[0];
+    assert!(!s.tracks[2].enabled && s.tracks[2].clips.len() == 1);
+    assert!(s.tracks[1].clips.iter().any(|c| c.name == "off" && !c.enabled));
+}
+
+/// Each change alone is named, and nothing else is.
+#[test]
+fn the_comparison_names_what_changed() {
+    let e = full();
+    let one = |change: fn(&mut Edit)| {
+        let mut b = e.clone();
+        change(&mut b);
+        compare((&e, 0), (&b, 0))
+    };
+    for (change, word) in [
+        ((|b| b.sequences[0].tracks[0].clips[2].src_in = Some(FPS.tick_of(301))) as fn(&mut Edit), "shows source frames 301 to 320, was 300 to 319"),
+        (|b| b.sequences[0].tracks[0].clips[3].speed = 1.9, "plays at 190.00%, was 200.00%"),
+        (|b| b.sequences[0].tracks[0].clips[6].rec_out = 209, "plays 01:00:08:08 to 01:00:08:17, was 01:00:08:08 to 01:00:08:18"),
+        (|b| b.sequences[0].tracks[1].clips[1].motion.blend = None, "blending mode normal, was screen"),
+        (|b| b.sequences[0].tracks[1].clips[1].motion.position = still([804.0, 500.0]), "position 804.0"),
+        (|b| b.sequences[0].tracks[1].clips[1].enabled = false, "a.mov: missing"),
+        (|b| b.sequences[0].tracks[1].clips[0].enabled = true, "b.mov: was not there"),
+        (|b| b.sequences[0].tracks.swap(0, 1), "changed places"),
+    ] {
+        let d = one(change);
+        assert!(d.iter().any(|d| d.contains(word)), "{word}: {d:?}");
+        assert!(d.len() <= 2, "{d:?}");
+    }
+    assert!(one(|_| ()).is_empty());
+}
+
+/// Whatever the comparison finds after a trip through the XML was in the report beforehand.
+#[test]
+fn what_cannot_go_is_said_first_and_only_for_the_app_it_concerns() {
+    let mut e = full();
+    let c = &mut e.sequences[0].tracks[1].clips[1];
+    c.motion.blend = Some("other".into());
+    c.motion.scale = still([50.0, 70.0]);
+    let b = back(&e);
+    let d = compare((&e, 0), (&b, 0));
+    assert_eq!(d.len(), 2, "{d:?}");
+    let risky = |app| preflight::check(&e, 0, app).into_iter().filter(|f| f.level == Level::Risky).map(|f| f.what).collect::<Vec<_>>();
+    for app in [App::Premiere, App::Resolve] {
+        assert_eq!(risky(app), ["A blending mode with no equivalent", "Width and height are scaled apart"]);
+    }
+    assert_eq!(risky(App::Ae), ["A blending mode with no equivalent"]);
+}
+
+#[test]
+fn a_handoff_folder_has_the_xml_the_checks_and_for_resolve_a_script() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("handoff-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let e = full();
+    let from = dir.join("cut.xml");
+    std::fs::write(&from, write::xml(&e, &e.sequences[0], "Outer").unwrap().0).unwrap();
+    let job = job::Job::open(&[from], ReadOptions::default()).unwrap();
+    let p = job.write_for(App::Premiere, &dir.join("out"), &[0], false).unwrap();
+    assert_eq!(p.file, dir.join("out/Premiere/v001/cut_v001.xml"));
+    let check = std::fs::read_to_string(dir.join("out/Premiere/v001/cut_v001_check.txt")).unwrap();
+    assert!(check.contains("Check for Premiere:") && !check.contains("After Effects"), "{check}");
+    let r = job.write_for(App::Resolve, &dir.join("out"), &[0], false).unwrap();
+    let script = std::fs::read_to_string(&r.file).unwrap();
+    assert!(r.file.ends_with("out/Resolve/v001/cut_v001_import.lua"));
+    assert!(script.contains("fps = \"24\"") && script.contains("track = 1, from = 86400, frames = 35,"), "{script}");
+    let again = job.write_for(App::Resolve, &dir.join("out"), &[0], false).unwrap();
+    assert_eq!(again.version, "v002");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use std::io::Read;
 
 const TICKS: f64 = 254_016_000_000.0;
+/// The blending modes other formats have too, by the number scripts use.
+const BLEND: [(i64, &str); 10] = [(3, "darken"), (17, "multiply"), (11, "lighten"), (22, "screen"), (14, "add"), (19, "overlay"), (23, "softlight"), (8, "hardlight"), (5, "difference"), (25, "subtract")];
 /// `VideoTimeDisplayFormat` of 29.97 and 59.94 drop-frame.
 const DROP: [&str; 2] = ["102", "106"];
 
@@ -376,7 +378,9 @@ fn components(x: &Objects, p: &Placed, m: &Media, frame: (u32, u32), clock: Cloc
             }
             Some("AE.ADBE Opacity") => {
                 motion.opacity = get("1").filter(|a| !a.keys.is_empty() || a.value[0] != 100.0);
-                motion.blend = raw("3").and_then(|n| still_value(p, n)).is_some_and(|v| v.parse::<f64>().is_ok_and(|v| v != 0.0));
+                // Two menus say the same: 3 is the one in the panel (0 is Normal), 2 has the numbers scripts use.
+                let menu = |id: &str| raw(id).and_then(|n| still_value(p, n)).and_then(|v| v.parse::<f64>().ok()).map(|v| v as i64);
+                motion.blend = menu("3").filter(|v| *v != 0).map(|_| menu("2").and_then(|v| BLEND.iter().find(|b| b.0 == v)).map_or("other", |b| b.1).into());
             }
             _ if p.text(own, "Intrinsic") == Some("true") => {}
             _ => effects.push(name.into()),

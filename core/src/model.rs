@@ -143,8 +143,12 @@ pub struct Motion {
     pub scale: Option<Anim>,
     pub rotation: Option<Anim>,
     pub opacity: Option<Anim>,
-    pub blend: bool,
+    /// Blending mode by its Final Cut XML name, see [`BLENDS`]; `other` when that has none.
+    pub blend: Option<String>,
 }
+
+/// Blending modes that come through, by their name in Final Cut XML.
+pub const BLENDS: [&str; 10] = ["darken", "multiply", "lighten", "screen", "add", "overlay", "softlight", "hardlight", "difference", "subtract"];
 
 impl Motion {
     pub fn all(&self) -> impl Iterator<Item = &Anim> {

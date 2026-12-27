@@ -4,6 +4,7 @@ pub mod ae;
 pub mod ae_color;
 mod aep;
 pub mod color;
+pub mod compare;
 pub mod develop;
 pub mod job;
 pub mod link;
@@ -14,6 +15,7 @@ pub mod prep;
 mod prproj;
 pub mod read;
 pub mod refcheck;
+pub mod resolve;
 pub mod render;
 pub mod screen;
 pub mod swap;
@@ -21,6 +23,7 @@ pub mod write;
 
 pub use craft_timeline::{FrameRate, Tick};
 pub use model::*;
+pub use preflight::App;
 pub use read::{ReadOptions, read_edit};
 
 pub type Result<T> = std::result::Result<T, String>;
