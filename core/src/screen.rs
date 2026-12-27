@@ -1,5 +1,5 @@
 //! One picture of the edit at one frame, as After Effects will build it: layers, dissolves, moves and
-//! nests, but no effects and no blend modes. For looking at; nothing here is written out.
+//! nests and the common blending modes, but no effects. For looking at, and in 16 bits for exports.
 use crate::Result;
 use crate::compare::value;
 use crate::develop::{Develop, Looks};
@@ -10,16 +10,53 @@ use craft_timeline::{FrameRate, Tick};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Image {
+pub struct Picture<T> {
     pub width: u32,
     pub height: u32,
     /// Red, green, blue, alpha.
-    pub rgba: Vec<u8>,
+    pub rgba: Vec<T>,
+}
+pub type Image = Picture<u8>;
+
+/// Eight bits to look at, sixteen to write out.
+pub trait Depth: Copy + Into<f64> {
+    const TOP: f64;
+    const PIX: &'static str;
+    fn of(v: f64) -> Self;
+    fn read(raw: &[u8]) -> Vec<Self>;
+    fn develop(d: &Develop, raw: &[u8]) -> Vec<Self>;
+}
+impl Depth for u8 {
+    const TOP: f64 = 255.0;
+    const PIX: &'static str = "rgba";
+    fn of(v: f64) -> u8 {
+        v.round() as u8
+    }
+    fn read(raw: &[u8]) -> Vec<u8> {
+        raw.to_vec()
+    }
+    fn develop(d: &Develop, raw: &[u8]) -> Vec<u8> {
+        d.rgba8(raw)
+    }
+}
+impl Depth for u16 {
+    const TOP: f64 = 65535.0;
+    const PIX: &'static str = "rgba64le";
+    fn of(v: f64) -> u16 {
+        v.round() as u16
+    }
+    fn read(raw: &[u8]) -> Vec<u16> {
+        raw.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect()
+    }
+    fn develop(d: &Develop, raw: &[u8]) -> Vec<u16> {
+        d.rgba16(raw)
+    }
 }
 
-impl Image {
-    fn filled(width: u32, height: u32, c: [u8; 4]) -> Image {
-        Image { width, height, rgba: c.repeat((width * height) as usize) }
+impl<T: Depth> Picture<T> {
+    /// One colour, given in eight bits.
+    fn filled(width: u32, height: u32, c: [u8; 4]) -> Picture<T> {
+        Picture { width, height, rgba: c.map(|v| T::of(f64::from(v) / 255.0 * T::TOP)).repeat((width * height) as usize) }
     }
 }
 
@@ -66,11 +103,21 @@ impl Screen {
     pub fn original(&mut self, f: i64, width: u32) -> Result<Image> {
         self.flat(self.before.clone(), f, width)
     }
-    fn flat(&mut self, edit: Arc<Edit>, f: i64, width: u32) -> Result<Image> {
+    /// The edit at full size and 16 bits, for writing out.
+    pub fn full(&mut self, f: i64) -> Result<Picture<u16>> {
+        self.flat(self.edit.clone(), f, u32::MAX)
+    }
+    fn flat<T: Depth>(&mut self, edit: Arc<Edit>, f: i64, width: u32) -> Result<Picture<T>> {
         let s = edit.sequences.get(self.seq).ok_or("no such sequence")?;
-        let mut image = self.compose(&edit, self.seq, f, (width as f64 / s.width as f64).min(1.0), 0);
+        let mut image: Picture<T> = self.compose(&edit, self.seq, f, (width as f64 / s.width as f64).min(1.0), 0);
         // What no layer covers is black.
-        image.rgba.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[mul(p[0], p[3]), mul(p[1], p[3]), mul(p[2], p[3]), 255]));
+        for p in image.rgba.chunks_exact_mut(4) {
+            let a = p[3].into() / T::TOP;
+            if a < 1.0 {
+                (0..3).for_each(|i| p[i] = T::of(p[i].into() * a));
+                p[3] = T::of(T::TOP);
+            }
+        }
         Ok(image)
     }
     /// The reference movie at sequence frame `f`, without its bars, at the size [`Screen::edit`] gives.
@@ -109,14 +156,14 @@ impl Screen {
         self.source(&edit, s, c, c.cut.clamp(c.rec_in, c.rec_out - 1), (height as f64 / h.max(1) as f64).min(1.0).max(8.0 / w.max(1) as f64), 0)
     }
 
-    fn compose(&mut self, edit: &Edit, seq: usize, f: i64, k: f64, depth: usize) -> Image {
+    fn compose<T: Depth>(&mut self, edit: &Edit, seq: usize, f: i64, k: f64, depth: usize) -> Picture<T> {
         let s = &edit.sequences[seq];
         let (w, h) = size(s.width, s.height, k);
-        let mut out = Image::filled(w, h, [0; 4]);
+        let mut out = Picture::filled(w, h, [0; 4]);
         let mut stack = Vec::new();
         for c in s.tracks.iter().filter(|t| t.enabled).flat_map(|t| &t.clips).rev().filter(|c| c.enabled && c.rec_in <= f && f < c.rec_out) {
             let place = Place::of(edit, s, c, f);
-            let solid = place.opacity >= 1.0 && place.fills(s) && edit.media[c.media].link.as_ref().is_none_or(|l| !l.probe.alpha) && !matches!(edit.media[c.media].kind, MediaKind::Nested(_));
+            let solid = place.opacity >= 1.0 && c.motion.blend.is_none() && place.fills(s) && edit.media[c.media].link.as_ref().is_none_or(|l| !l.probe.alpha) && !matches!(edit.media[c.media].kind, MediaKind::Nested(_));
             stack.push((c, place));
             if solid {
                 break;
@@ -126,21 +173,22 @@ impl Screen {
             if place.opacity > 0.0
                 && let Some(top) = self.source(edit, s, c, f, k, depth)
             {
-                place.draw(&mut out, &top, k);
+                place.draw(&mut out, &top, k, c.motion.blend.as_deref());
             }
         }
         out
     }
 
     /// What a clip shows at `f`, before its own move, `k` times its natural size.
-    fn source(&mut self, edit: &Edit, s: &Sequence, c: &Clip, f: i64, k: f64, depth: usize) -> Option<Image> {
+    fn source<T: Depth>(&mut self, edit: &Edit, s: &Sequence, c: &Clip, f: i64, k: f64, depth: usize) -> Option<Picture<T>> {
         let m = &edit.media[c.media];
         let (nw, nh) = natural(edit, s, c);
-        let (w, h) = size(nw, nh, k.min(1920.0 / nw.max(1) as f64));
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        // Written out, a picture is read at the size it is shown at its largest.
+        let k = if T::TOP > 255.0 { (k * largest(s, c, (nw, nh))).min(1.0) } else { k.min(1920.0 / nw.max(1) as f64) };
+        let (w, h) = size(nw, nh, k);
         match &m.kind {
-            MediaKind::Black => return Some(Image::filled(w, h, [0, 0, 0, 255])),
-            MediaKind::Color(v) => return Some(Image::filled(w, h, [byte(v[0]), byte(v[1]), byte(v[2]), 255])),
+            MediaKind::Black => return Some(Picture::filled(w, h, [0, 0, 0, 255])),
+            MediaKind::Color(v) => return Some(Picture { width: w, height: h, rgba: [v[0], v[1], v[2], 1.0].map(|x| T::of(f64::from(x.clamp(0.0, 1.0)) * T::TOP)).repeat((w * h) as usize) }),
             MediaKind::Nested(n) => {
                 let rate = edit.sequences.get(*n)?.rate;
                 let at = rate.frame_at(c.source_at(f, s.rate).unwrap_or(Tick::ZERO));
@@ -148,18 +196,18 @@ impl Screen {
             }
             _ => {}
         }
-        let Some(l) = &m.link else { return Some(Image::filled(w, h, OFFLINE)) };
+        let Some(l) = &m.link else { return Some(Picture::filled(w, h, OFFLINE)) };
         let rate = l.probe.rate.or(m.rate).unwrap_or(s.rate);
         let at = if m.still { 0 } else { rate.frame_at(c.source_at(f, s.rate).unwrap_or(Tick::ZERO)).max(0) };
         if let Some(chain) = self.looks.get(&l.path) {
             let d = Develop::exact(&l.probe, w, h, chain);
-            return self.read(&l.path, l.sequence, rate, at, &d.filter, w, h, Some(&d)).or(Some(Image::filled(w, h, OFFLINE)));
+            return self.read(&l.path, l.sequence, rate, at, &d.filter, w, h, Some(&d)).or(Some(Picture::filled(w, h, OFFLINE)));
         }
-        self.read(&l.path, l.sequence, rate, at, &format!("scale={w}:{h}{},format=rgba", matrix(&l.probe)), w, h, None).or(Some(Image::filled(w, h, OFFLINE)))
+        self.read(&l.path, l.sequence, rate, at, &format!("scale={w}:{h}{},format={}", matrix(&l.probe), T::PIX), w, h, None).or(Some(Picture::filled(w, h, OFFLINE)))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn read(&mut self, path: &str, sequence: bool, rate: FrameRate, want: i64, filter: &str, w: u32, h: u32, develop: Option<&Develop>) -> Option<Image> {
+    fn read<T: Depth>(&mut self, path: &str, sequence: bool, rate: FrameRate, want: i64, filter: &str, w: u32, h: u32, develop: Option<&Develop>) -> Option<Picture<T>> {
         const AHEAD: i64 = 24;
         const OPEN: usize = 6;
         let key = format!("{path}|{filter}");
@@ -168,7 +216,7 @@ impl Screen {
             Some(i) => self.readers.remove(i),
             None => {
                 self.readers.retain(|r| r.key != key);
-                let mut frames = Frames::open(path, sequence, rate, want, filter, develop.map_or("rgba", |d| &d.pix), develop.map_or((w * h * 4) as usize, |d| d.bytes)).ok()?;
+                let mut frames = Frames::open(path, sequence, rate, want, filter, develop.map_or(T::PIX, |d| &d.pix), develop.map_or((w * h * 4) as usize * std::mem::size_of::<T>(), |d| d.bytes)).ok()?;
                 let mut buf = Vec::new();
                 if !frames.next(&mut buf) {
                     return None;
@@ -184,15 +232,37 @@ impl Screen {
             }
             r.at += 1;
         }
-        let image = Image { width: w, height: h, rgba: develop.map_or_else(|| r.buf.clone(), |d| d.rgba8(&r.buf)) };
+        let image = Picture { width: w, height: h, rgba: develop.map_or_else(|| T::read(&r.buf), |d| T::develop(d, &r.buf)) };
         self.readers.insert(0, r);
         self.readers.truncate(OPEN);
         Some(image)
     }
 }
 
-fn mul(a: u8, b: u8) -> u8 {
-    ((a as u32 * b as u32 + 127) / 255) as u8
+/// The largest a clip is shown, against its own size.
+fn largest(s: &Sequence, c: &Clip, (w, h): (u32, u32)) -> f64 {
+    let fit = if c.fit { (s.width as f64 / w as f64).min(s.height as f64 / h as f64) } else { 1.0 };
+    c.motion.scale.as_ref().map_or(1.0, |a| a.keys.iter().map(|k| k.1).chain([a.value]).map(|v| v[0].abs().max(v[1].abs()) / 100.0).fold(0.0, f64::max)) * fit
+}
+
+/// What a blending mode makes of a layer `t` over what is under it `u`, both 0 to 1.
+fn blended(mode: &str, t: f64, u: f64) -> f64 {
+    match mode {
+        "multiply" => t * u,
+        "screen" => t + u - t * u,
+        "add" => (t + u).min(1.0),
+        "subtract" => (u - t).max(0.0),
+        "darken" => t.min(u),
+        "lighten" => t.max(u),
+        "difference" => (t - u).abs(),
+        "hardlight" => if t < 0.5 { 2.0 * t * u } else { 1.0 - 2.0 * (1.0 - t) * (1.0 - u) },
+        "overlay" => if u < 0.5 { 2.0 * t * u } else { 1.0 - 2.0 * (1.0 - t) * (1.0 - u) },
+        "softlight" => if t < 0.5 { u - (1.0 - 2.0 * t) * u * (1.0 - u) } else {
+            let d = if u < 0.25 { ((16.0 * u - 12.0) * u + 4.0) * u } else { u.sqrt() };
+            u + (2.0 * t - 1.0) * (d - u)
+        },
+        _ => t,
+    }
 }
 
 fn size(w: u32, h: u32, k: f64) -> (u32, u32) {
@@ -252,7 +322,7 @@ impl Place {
         self.rotation == 0.0 && x.0 <= 0.01 && y.0 <= 0.01 && x.1 >= s.width as f64 - 0.01 && y.1 >= s.height as f64 - 0.01
     }
     /// Lay `top` over `out`, where `out` is the sequence at `k` times its size.
-    fn draw(&self, out: &mut Image, top: &Image, k: f64) {
+    fn draw<T: Depth>(&self, out: &mut Picture<T>, top: &Picture<T>, k: f64, blend: Option<&str>) {
         if self.scale.contains(&0.0) {
             return;
         }
@@ -261,7 +331,7 @@ impl Place {
         let (kx, ky) = (tw / self.natural.0, th / self.natural.1);
         let pixel = |x: i64, y: i64| {
             let i = ((y.clamp(0, top.height as i64 - 1) * top.width as i64 + x.clamp(0, top.width as i64 - 1)) * 4) as usize;
-            [top.rgba[i] as f64, top.rgba[i + 1] as f64, top.rgba[i + 2] as f64, top.rgba[i + 3] as f64]
+            [top.rgba[i].into(), top.rgba[i + 1].into(), top.rgba[i + 2].into(), top.rgba[i + 3].into()]
         };
         for y in 0..out.height {
             for x in 0..out.width {
@@ -283,12 +353,18 @@ impl Place {
                 };
                 let i = ((y * out.width + x) * 4) as usize;
                 let under = &mut out.rgba[i..i + 4];
-                let ta = p[3] / 255.0 * self.opacity;
-                let ua = under[3] as f64 / 255.0 * (1.0 - ta);
+                let ta = p[3] / T::TOP * self.opacity;
+                let over = under[3].into() / T::TOP;
+                let ua = over * (1.0 - ta);
                 let all = ta + ua;
                 if all > 0.0 {
-                    (0..3).for_each(|i| under[i] = ((p[i] * ta + under[i] as f64 * ua) / all).round() as u8);
-                    under[3] = (all * 255.0).round() as u8;
+                    for i in 0..3 {
+                        let u: f64 = under[i].into();
+                        // Where nothing lies under the layer there is nothing to blend with.
+                        let t = blend.map_or(p[i], |b| p[i] * (1.0 - over) + blended(b, p[i] / T::TOP, u / T::TOP) * T::TOP * over);
+                        under[i] = T::of((t * ta + u * ua) / all);
+                    }
+                    under[3] = T::of(all * T::TOP);
                 }
             }
         }

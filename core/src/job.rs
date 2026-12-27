@@ -449,6 +449,9 @@ impl Job {
         (self.looks, self.color_flags) = (Arc::new(looks), flags);
     }
     /// Everything the checks say about a sequence, worst first.
+    pub fn app(&self) -> App {
+        self.app
+    }
     /// The app the checks shown are for.
     pub fn set_app(&mut self, app: App) {
         self.app = app;
@@ -717,6 +720,107 @@ impl Job {
             dir.clone()
         };
         Ok(Written { dir, file, version, summary: String::new() })
+    }
+    /// Movies of the sequences `seqs`: the edit in one piece, its shots one by one, or both. Like a
+    /// package, a run that fails or is stopped leaves nothing behind.
+    pub fn write_exports(&self, root: &Path, seqs: &[usize], options: &export::Options, tick: Progress) -> Result<Written> {
+        self.chosen(seqs)?;
+        if !(options.h264 || options.prores) || !(options.stringout || options.shots) {
+            return Err("choose the edit or the shots, and H.264 or ProRes".into());
+        }
+        let prep = prep::PrepOptions { prefix: safe(&options.prefix), handles: options.handles };
+        let (mut total, mut plans) = (0, Vec::new());
+        for i in seqs {
+            let s = &self.edit.sequences[*i];
+            let mut shots = Vec::new();
+            if options.shots {
+                let clean = prep::prepare(&self.edit, *i, &prep).0;
+                let q = &clean.sequences[0];
+                let mut clips: Vec<Clip> = q.clips().map(|(_, c)| c.clone()).collect();
+                clips.sort_by_key(|c| c.cut);
+                for c in clips {
+                    let r = export::range(&clean, q, &c, options.handles.max(0));
+                    total += r.as_ref().map_or(0, |r| r.frames);
+                    shots.push((c, r));
+                }
+                plans.push((*i, Some(clean), shots));
+            } else {
+                plans.push((*i, None, shots));
+            }
+            total += if options.stringout { s.duration() } else { 0 };
+        }
+        let linked = |i: usize| !self.shown_files(i).is_empty();
+        if total == 0 || !seqs.iter().any(|i| linked(*i)) {
+            return Err("there is no footage to write from; give the footage folder first".into());
+        }
+        let (view, curve) = self.color.library.movie_view(&self.color.view).unwrap_or((&self.color.view, "bt709"));
+        let (looks, bad) = self.looks(view);
+        if let Some((p, e)) = bad.first() {
+            return Err(format!("{} cannot be converted: {e}", file_name(p)));
+        }
+        let looks = Arc::new(looks);
+        let converted = !looks.0.is_empty();
+        let style = export::Style { looks: &looks, curve: if converted { curve } else { "bt709" }, h264: options.h264, prores: options.prores };
+        self.keep_received(root)?;
+        let (dir, version) = next_version(&root.join("Exports"))?;
+        let made = self.fill_exports(&dir, &version, &plans, options, &style, view, total, tick);
+        match made {
+            Ok(summary) => Ok(Written { file: dir.clone(), dir, version, summary }),
+            Err(e) => {
+                // This folder was made a moment ago, by this call.
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(e)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn fill_exports(&self, dir: &Path, version: &str, plans: &[(usize, Option<Edit>, Vec<(Clip, Option<export::Range>)>)], options: &export::Options, style: &export::Style, view: &str, total: i64, tick: Progress) -> Result<String> {
+        let (mut t, mut before) = (String::new(), 0);
+        let _ = writeln!(t, "Color: {view}{}", if view != self.color.view { ", because a Rec.709 movie cannot hold the view you look through" } else { "" });
+        for (path, _, _, r) in self.color_files().iter().filter(|f| f.3.space.is_none() && plans.iter().any(|p| self.shown_files(p.0).contains(&f.0))) {
+            let _ = writeln!(t, "  COLOR UNKNOWN, left as it is: {} ({})", file_name(path), r.why);
+        }
+        for (i, clean, shots) in plans {
+            let s = &self.edit.sequences[*i];
+            let title = self.title(*i);
+            let into = if plans.len() > 1 { dir.join(&title) } else { dir.to_path_buf() };
+            std::fs::create_dir_all(&into).map_err(|e| e.to_string())?;
+            let _ = writeln!(t, "\n{}", s.name);
+            let kinds = [(style.h264, "H.264"), (style.prores, "ProRes 4444")].iter().filter(|k| k.0).map(|k| k.1).collect::<Vec<_>>().join(" and ");
+            if options.stringout {
+                let sound = self.movies.get(i).filter(|m| m.probe.audio && same_rate(m.probe.rate, s.rate)).map(|m| export::Sound { path: &m.path, at: self.offset(*i) as f64 / s.rate.as_f64() });
+                export::stringout(&self.edit, *i, &into.join(format!("{title}_{version}_stringout")), style, sound.as_ref(), &|done, _| tick(before + done, total))?;
+                before += s.duration();
+                let _ = writeln!(t, "  {title}_{version}_stringout: {} frames, {kinds}, {}x{}, {}{}", s.duration(), s.width / 2 * 2, s.height / 2 * 2, fps(s.rate), if sound.is_some() { ", sound from the reference movie" } else { ", no sound" });
+                let effects = s.clips().filter(|(_, c)| c.enabled && !c.effects.is_empty()).count();
+                if effects > 0 {
+                    let _ = writeln!(t, "    {effects} clip(s) have effects, which are not in it");
+                }
+                let missing = s.clips().filter(|(_, c)| { let m = &self.edit.media[c.media]; c.enabled && m.is_file() && m.link.is_none() }).count();
+                if missing > 0 {
+                    let _ = writeln!(t, "    OFFLINE: {missing} clip(s) have no footage and show a flat purple");
+                }
+            }
+            let Some(clean) = clean else { continue };
+            let q = &clean.sequences[0];
+            for (c, r) in shots {
+                let name = format!("{}_{version}", safe(c.shot.as_deref().unwrap_or(&c.name)));
+                let Some(r) = r else {
+                    let m = &clean.media[c.media];
+                    let _ = writeln!(t, "  {name}: NOT WRITTEN, {} at {}", if !m.is_file() { "no file of its own" } else if m.link.is_none() { "offline" } else { "the file is shorter than the edit needs" }, q.tc(c.cut));
+                    continue;
+                };
+                let folder = into.join("shots");
+                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                export::shot(clean, q, c, r, &folder.join(&name), style, &|done, _| tick(before + done, total))?;
+                before += r.frames;
+                let short = if clean.media[c.media].still { ", still" } else if r.head < options.handles || r.tail < options.handles { ", HANDLES SHORT" } else { "" };
+                let _ = writeln!(t, "  shots/{name}: {} frames, from {} frame {}, handles {} and {}{short}", r.frames, write::file_label(clean, c), r.first, r.head, r.tail);
+            }
+        }
+        write_new(&dir.join("export.txt"), &t)?;
+        Ok(t)
     }
     fn chosen(&self, seqs: &[usize]) -> Result<()> {
         if seqs.is_empty() {

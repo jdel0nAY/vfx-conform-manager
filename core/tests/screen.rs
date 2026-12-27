@@ -46,6 +46,30 @@ fn a_layer_is_placed_scaled_and_turned_like_after_effects_does() {
     assert_eq!([at(&i, 150, 48), at(&i, 150, 52), at(&i, 150, 98), at(&i, 123, 60), at(&i, 127, 60)], [red, blue, blue, red, blue]);
 }
 
+/// 0.8 over 0.4, worked out by hand; soft light as in the W3C compositing rules.
+#[test]
+fn blending_modes_mix_and_exports_keep_sixteen_bits() {
+    let grey = |v: f32| MediaKind::Color([v, v, v, 1.0]);
+    for (mode, want) in [("multiply", 0.32), ("screen", 0.88), ("add", 1.0), ("subtract", 0.0), ("darken", 0.4), ("lighten", 0.8), ("difference", 0.4), ("hardlight", 0.76), ("overlay", 0.64), ("softlight", 0.5395)] {
+        let mut top = clip(1, 0, 10);
+        top.motion.blend = Some(mode.into());
+        let mut half = top.clone();
+        (half.rec_in, half.rec_out, half.cut) = (10, 20, 10);
+        half.motion.opacity = still([50.0; 2]);
+        let mut s = screen(vec![seq("S", vec![vec![clip(0, 0, 20)], vec![top, half]])], vec![grey(0.4), grey(0.8)]);
+        for (f, want) in [(0, want), (10, (want + 0.4) / 2.0)] {
+            let (deep, small) = (s.full(f).unwrap(), s.edit(f, 200).unwrap());
+            assert_eq!((deep.width, deep.height, deep.rgba[3]), (200, 100, 65535));
+            assert!((f64::from(deep.rgba[0]) / 65535.0 - want).abs() < 0.0001, "{mode}: {}", f64::from(deep.rgba[0]) / 65535.0);
+            assert!((f64::from(small.rgba[0]) / 255.0 - want).abs() < 0.006, "{mode}");
+        }
+    }
+    // With nothing under it a layer shows as it is.
+    let mut alone = clip(0, 0, 10);
+    alone.motion.blend = Some("multiply".into());
+    assert_eq!(at(&screen(vec![seq("S", vec![vec![alone]])], vec![grey(0.8)]).edit(0, 200).unwrap(), 9, 9), [204; 3]);
+}
+
 #[test]
 fn moves_fades_nests_and_missing_files_show() {
     let mut moving = clip(1, 0, 11);

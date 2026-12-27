@@ -1,11 +1,11 @@
 # VFX Conform Manager
 
-Any edit in, checked and relinked, then built in After Effects, handed to Premiere or Resolve, or written out as a clean conform package.
+Any edit in, checked and relinked, then built in After Effects, handed to Premiere or Resolve, or written out as a clean conform package or as movies.
 
 ![The wide window: a split of edit and reference over a timeline with thumbnails](docs/timeline.png)
 
 **Where it stands, December 2026**
-- **Works:** EDL, XML, AAF, OTIO, Premiere and After Effects projects in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects, Premiere, Resolve or a clean conform package out, and a comparison of what comes back.
+- **Works:** EDL, XML, AAF, OTIO, Premiere and After Effects projects in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects, Premiere, Resolve a clean conform package or movies out, and a comparison of what comes back.
 - **Tested in the real After Effects 26.5:** every frame right in every test edit, and 159 of 160 test colors ([how, and what the last one is](VERIFY.md)).
 - **Not yet:** a real job, the Premiere and Resolve files in the real applications (they pass every check outside them), updating the other apps when one saves, EXR pulls. There is no download yet; see [Build](#build).
 
@@ -34,7 +34,7 @@ A file with several sequences, or several files dropped together (one list per r
 - A graded Rec.709 or sRGB file stays exactly as it is. Source files are never changed.
 - **After Effects** is set up the same way, with the original files: 32 bit, OpenColorIO, one effect per clip into ACEScg, and the view on a layer on top. Switch that layer off to render ACEScg. The config goes next to the script and has the short list; with **Show all** ticked it has everything. A clip in a space outside the short list is named, and nothing is built until you tick it.
 
-Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Pick the app at the bottom: each has its own risks, so the list follows it. Then build, or make the prep package. Every push is built and tested on Windows.
+Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Pick what to make at the bottom, an app, the prep package or movies: each has its own risks, so the list follows it. Then build. Every push is built and tested on Windows.
 
 The same engine runs from the command line:
 
@@ -51,6 +51,7 @@ vcm prep  cut.xml --media D:\job\footage --color "D:\job\footage\b_cam=ARRI LogC
 vcm colors LogC
 vcm ae    cut.xml --media D:\job\footage --show-all
 vcm ae    cut.xml --media D:\job\footage --shots D:\job\comps --shots D:\job\grade
+vcm export cut.xml --media D:\job\footage --codec h264,prores --handles 12
 vcm prep  R1.edl R2.edl R3.edl --media D:\job\footage --ref R1.mov --ref R2.mov --ref R3.mov
 ```
 
@@ -59,6 +60,8 @@ Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF, OpenT
 **prep** writes `EDITNAME_conform/Prep/v001/`: one EDL per track, one XML, a shot list with handles, a clean reference movie and one with the data in bars added above and below the picture.
 
 **ae** writes a script to run in After Effects. It adds one folder to the open project, in one undo step. If the project already holds something and has other color settings, it asks first.
+
+**export** writes movies in H.264, ProRes 4444 or both, through the view you look at. The *string-out* is the edit in one piece, with layers, moves, dissolves, nests and blending modes, and the sound of the reference movie if there is one. The *shots* are one movie each, straight from the footage: its own size, frame rate and timecode, no speed change or move, with handles as far as the file goes. `export.txt` says which frames are in each. Every movie is counted after it is written. For untouched camera log in ProRes, set the view to off.
 
 **premiere** writes an XML to import. **resolve** writes the XML and a Lua script for Resolve's console, free or Studio: it sets the frame rate of an empty project, imports, and names every clip that did not land where it should. Nested sequences, colors, clips and tracks that are off, dissolves, constant speeds, moves and the common blending modes go along; what the format has no place for is in the check file.
 
@@ -78,11 +81,12 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 
 ## Limits today
 - For Premiere and Resolve the XML has one scale for width and height, whole-frame keys with straight lines between them, ten blending modes and no effects, titles, ramps or sound.
+- Movies hold no effects or titles. They are Rec.709 or sRGB: with an HDR or cinema view they are made through ACES SDR, like the reference movies. ProRes is written by ffmpeg, not by an Apple-licensed encoder.
 - AAF: speed changes and effects cannot be read. The check says so for the whole file, not per shot.
 - Final Cut XML speed ramps come through as a constant speed and are flagged on the shot.
 - The movie check looks for a cut wherever the topmost solid picture changes. Layers with a blending mode, transparency, a matte or a key are taken as see-through, going by their settings and effect names; an offline clip is taken as solid.
 - A reference built from footage has no sound, repositions or effects. Give the editor's movie to keep them.
-- The viewer shows layers, moves, dissolves and nests, but not effects or blend modes, and it has no sound.
+- The viewer shows layers, moves, dissolves, nests and ten blending modes, but not effects, and it has no sound.
 - New shots are found for a list with its own shot names, or by the original's file name. A folder name alone (`SH010/comp.0001.exr`) is not used; map those by hand.
 - The color setup in After Effects needs a version with OpenColorIO 2.5 (tested: 26.5). Its layers mix in linear light, so dissolves and soft edges look a little different from the viewer and the editor's movie.
 - Do not switch an open After Effects project to another config by hand: its effects remember a number in a menu, not a name.

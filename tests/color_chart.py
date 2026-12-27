@@ -54,9 +54,19 @@ def check(out, movie, view, limit=3):
     tags = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=color_space,color_transfer,color_primaries,color_range", "-of", "csv=p=0", movie], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
     if movie.endswith(".mp4") and tags != "tv,bt709,bt709,bt709": bad += 1; print("the movie's tags are", tags)
     print(f"movie chart, {view}: {seen} patches, {bad} wrong, worst difference {worst:.1f} of 255 (near black left out)"); sys.exit(bool(bad or not seen))
+def shots(out, folder, view, limit=3):
+    """Every shot movie alone, in both kinds: the same patches."""
+    bad = seen = 0
+    for n, c in enumerate(json.load(open(out + "/chart.json"))["clips"]):
+        for x in ("mp4", "mov"):
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", f"{folder}/SH_{n + 1:03d}0_v001.{x}", "-frames:v", "1", "-vf", "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, check=True).stdout
+            for k, want in enumerate(c["views"].get(view, [])):
+                at = (H // 2 * W + k * P + P // 2) * 3; seen += 1
+                if len(raw) != W * H * 3 or any(abs(a - min(max(b, 0), 1) * 255) > (limit if b * 255 > 10 else 10) for a, b in zip(raw[at:at + 3], want)): bad += 1; print(c["file"], x, "patch", k, "is", list(raw[at:at + 3]), "should be", [round(v * 255) for v in want])
+    print(f"shot charts, {view}: {seen} patches, {bad} wrong"); sys.exit(bool(bad or not seen))
 def label(path):
     """Rec.2020 PQ in the frames too, as cameras and grading programs write it."""
     b = bytearray(open(path, "rb").read()); at = b.find(b"icpf")
     while at >= 0: b[at + 18:at + 21] = b"\x09\x10\x09"; at = b.find(b"icpf", at + 4)
     open(path, "wb").write(b)
-{"make": make, "check": check, "label": label}[sys.argv[1]](*sys.argv[2:])
+{"make": make, "check": check, "shots": shots, "label": label}[sys.argv[1]](*sys.argv[2:])

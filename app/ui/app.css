@@ -97,7 +97,7 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input[type=num
 #status span{flex:1;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 #status.bad span{color:var(--risky);user-select:text;-webkit-user-select:text}#status.done span{color:var(--ink)}
 #status i{position:absolute;left:0;bottom:-5px;height:2px;width:0;background:var(--y)}
-#go{display:flex;gap:7px}#go button{height:32px;white-space:nowrap}#go button{padding:0 8px;overflow:hidden;text-overflow:ellipsis}#go select{height:32px;flex:1.1;min-width:0}#build{flex:1}#prep{flex:1}#go #more{width:34px;flex:none;padding:0;display:grid;place-items:center}
+#go{display:flex;gap:7px}#go button{height:32px;white-space:nowrap}#go button{padding:0 8px;overflow:hidden;text-overflow:ellipsis}#go select{height:32px;flex:1;min-width:0}#build{flex:1}#options .movies[hidden]{display:none}#options .tick{flex:none;display:flex;align-items:center;gap:5px}#options .tick input{width:auto;height:auto}#go #more{width:34px;flex:none;padding:0;display:grid;place-items:center}
 #more svg{width:16px;fill:var(--up);stroke:currentColor;stroke-width:1.4}#more[aria-expanded=true]{border-color:var(--y)}
 
 /* Wide: the panel on the left, the pictures and the timeline on the right. */

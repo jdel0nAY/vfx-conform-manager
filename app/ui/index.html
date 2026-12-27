@@ -64,13 +64,15 @@
 
   <footer>
     <div id="options" hidden>
+      <div class="movies"><label>Movies of</label><label class="tick"><input type="checkbox" id="m-edit" checked>Whole edit</label><label class="tick"><input type="checkbox" id="m-shots" checked>Each shot</label></div>
+      <div class="movies"><label>As</label><label class="tick"><input type="checkbox" id="m-h264" checked>H.264</label><label class="tick"><input type="checkbox" id="m-prores">ProRes 4444</label></div>
       <div><label for="prefix">Shot name</label><input id="prefix" value="SH" size="6" spellcheck="false"><span>_0010</span></div>
       <div><label for="handles">Handles</label><input id="handles" type="number" min="0" max="999" value="8"><span>frames</span></div>
       <div><label for="top">Reference bars</label><input id="top" type="number" min="0" value="0" aria-label="Bar at the top, pixels"><input id="bottom" type="number" min="0" value="0" aria-label="Bar at the bottom, pixels"><span>top, bottom px</span></div>
     </div>
     <div id="where"><label for="out">Save in</label><button id="out" class="quiet"><b></b><span></span></button></div>
     <div id="status" role="status" aria-live="polite"><span></span><button id="act" class="quiet" hidden></button><i></i></div>
-    <div id="go"><select id="target" aria-label="Which app the checks and the build are for"><option value="ae">After Effects</option><option value="premiere">Premiere</option><option value="resolve">Resolve</option></select><button id="build" class="main">Build</button><button id="prep">Prep package</button><button id="more" aria-label="Options" aria-expanded="false" aria-controls="options"><svg viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.8"/><circle cx="6" cy="11" r="1.8"/></svg></button></div>
+    <div id="go"><select id="target" aria-label="What to make"><option value="ae">After Effects</option><option value="premiere">Premiere</option><option value="resolve">Resolve</option><option value="prep">Prep package</option><option value="movies">Movies</option></select><button id="build" class="main">Build</button><button id="more" aria-label="Options" aria-expanded="false" aria-controls="options"><svg viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.8"/><circle cx="6" cy="11" r="1.8"/></svg></button></div>
   </footer>
   </aside>
 

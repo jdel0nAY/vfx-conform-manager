@@ -61,7 +61,10 @@ async fn change(app: AppHandle, f: impl FnOnce(&mut Option<Job>, &dyn Fn(i64, i6
 #[tauri::command]
 async fn open(app: AppHandle, paths: Vec<PathBuf>) -> Result<View> {
     change(app, move |job, _| {
-        *job = Some(Job::open(&paths, ReadOptions::default())?);
+        let app = job.as_ref().map(Job::app).unwrap_or_default();
+        let mut new = Job::open(&paths, ReadOptions::default())?;
+        new.set_app(app);
+        *job = Some(new);
         Ok(())
     })
     .await
@@ -248,6 +251,18 @@ async fn build_prep(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, pref
     Ok(w)
 }
 
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn build_movies(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, prefix: String, handles: i64, stringout: bool, shots: bool, h264: bool, prores: bool) -> Result<Written> {
+    let w = work(app.clone(), move |job, tick| {
+        let j = opened(job)?;
+        j.write_exports(&out.unwrap_or_else(|| j.default_root()), &seqs, &vcm_core::export::Options { stringout, shots, h264, prores, handles: handles.max(0), prefix }, tick)
+    })
+    .await?;
+    remember(&app, &w.file);
+    Ok(w)
+}
+
 fn remember(app: &AppHandle, file: &Path) {
     if let Ok(mut last) = app.state::<App>().last.lock() {
         *last = Some(file.into());
@@ -298,7 +313,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_space, set_look, set_ocio, set_known, set_app, build, build_prep, stop, show_last, pick, first, is_folder])
+        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_space, set_look, set_ocio, set_known, set_app, build, build_prep, build_movies, stop, show_last, pick, first, is_folder])
         .run(tauri::generate_context!());
     if let Err(e) = run {
         eprintln!("the window could not start: {e}");

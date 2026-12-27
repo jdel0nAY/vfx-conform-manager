@@ -10,6 +10,9 @@ set --; while IFS= read -r l; do set -- "$@" --color "$W/media/$l"; done < "$W/s
 "$VCM" prep "$W/chart.edl" --media "$W/media" --fps 24 --size 1280x720 "$@" --view "$A1" --out "$W/a1" > "$W/a1.log"; wait
 "$PY" tests/color_chart.py check "$W" "$W/a2/Prep/v001/chart_v001_REF_clean.mp4" "$A2"
 "$PY" tests/color_chart.py check "$W" "$W/a1/Prep/v001/chart_v001_REF_clean.mp4" "$A1"
+"$VCM" export "$W/chart.edl" --media "$W/media" --fps 24 --size 1280x720 "$@" --view "$A1" --codec h264,prores --out "$W/movies" > "$W/movies.log"
+for x in mp4 mov; do "$PY" tests/color_chart.py check "$W" "$W/movies/Exports/v001/chart_v001_stringout.$x" "$A1"; done
+"$PY" tests/color_chart.py shots "$W" "$W/movies/Exports/v001/shots" "$A1"
 # The same chart for After Effects, with the short and the full config; a space outside the short list has to be named.
 "$VCM" ae "$W/chart.edl" --media "$W/media" --fps 24 --size 1280x720 "$@" --view "$A1" --out "$W/ae" > "$W/ae.log"
 "$VCM" ae "$W/chart.edl" --media "$W/media" --fps 24 --size 1280x720 "$@" --view "$A1" --show-all --out "$W/ae" >> "$W/ae.log"

@@ -89,6 +89,10 @@ impl Develop {
     pub fn rgba8(&self, raw: &[u8]) -> Vec<u8> {
         self.run(raw, false).into_iter().map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8).collect()
     }
+    /// Sixteen bits each of red, green, blue, alpha.
+    pub fn rgba16(&self, raw: &[u8]) -> Vec<u16> {
+        self.run(raw, false).into_iter().map(|x| (x.clamp(0.0, 1.0) * 65535.0).round() as u16).collect()
+    }
     /// In the middle of a black `w` x `h` picture, as Rec. 709 video.
     pub fn yuv420(&self, raw: &[u8], w: u32, h: u32) -> Vec<u8> {
         let v = self.run(raw, true);

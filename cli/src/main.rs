@@ -11,6 +11,7 @@ const HELP: &str = "VFX Conform Manager (engine)
   vcm ae       EDIT... [options]      a script that builds the edit in After Effects
   vcm premiere EDIT... [options]      an XML to import in Premiere
   vcm resolve  EDIT... [options]      an XML and a script that imports and checks it in Resolve
+  vcm export   EDIT... [options]      movies: the edit in one piece and each shot with handles
   vcm compare SENT RETURNED [--seq N,M]  is the edit that came back the same? Names every difference
   vcm colors [WORD]                   color spaces and views; * marks the usual ones
   vcm prep  EDIT... [options]         a clean conform package: EDLs, XML, shot list, reference movies
@@ -34,8 +35,10 @@ Effects (.aep, .aepx) project. Give several to work on them together, such as on
   --view VIEW      what to look through (default: Rec.1886 Rec.709, ACES 2.0 SDR), or `off`
   --ocio FILE      the show's own OpenColorIO config instead of the built-in ACES ones
   --show-all       for `ae`: a config with every color space and view, not only the usual ones
-  --prefix TEXT    shot name prefix for prep (default SH)
-  --handles N      extra frames expected at each end of a shot (default 8)
+  --what LIST      for `export`: stringout, shots or both (default stringout,shots)
+  --codec LIST     for `export`: h264, prores or both (default h264); prores is ProRes 4444
+  --prefix TEXT    shot name prefix for prep and export (default SH)
+  --handles N      frames before and after each shot: checked by prep, written by export (default 8)
 
 Footage and received files are only read. Existing files are never overwritten.";
 
@@ -79,7 +82,7 @@ fn args() -> Result<Args> {
             options.insert("show-all".to_string(), String::new());
             continue;
         }
-        let name = k.strip_prefix("--").filter(|n| ["seq", "for", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles", "color", "view", "ocio"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
+        let name = k.strip_prefix("--").filter(|n| ["seq", "for", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles", "what", "codec", "color", "view", "ocio"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
         let value = it.next().ok_or(format!("{k} needs a value"))?;
         match name {
             "ref" => refs.push(value),
@@ -151,7 +154,7 @@ fn run() -> Result<()> {
     let app = match if a.command == "check" { opt("for").unwrap_or("ae") } else { &a.command } {
         "premiere" => App::Premiere,
         "resolve" => App::Resolve,
-        "ae" | "prep" => App::Ae,
+        "ae" | "prep" | "export" => App::Ae,
         other if a.command == "check" => return Err(format!("--for takes ae, premiere or resolve, not {other}")),
         other => return Err(format!("unknown command {other}; see `vcm help`")),
     };
@@ -202,6 +205,19 @@ fn run() -> Result<()> {
                 App::Premiere => "In Premiere: File > Import, then pick the .xml".to_string(),
                 App::Resolve => format!("In Resolve, with a project open: Workspace > Console, pick Lua, then run\n  dofile([[{}]])", std::path::absolute(&w.file).unwrap_or(w.file).display().to_string().replace('\\', "/")),
             });
+        }
+        "export" => {
+            let pick = |key: &str, default: &str, known: [&str; 2]| -> Result<[bool; 2]> {
+                let list: Vec<&str> = opt(key).unwrap_or(default).split(',').map(str::trim).collect();
+                match list.iter().find(|w| !known.contains(w)) {
+                    Some(w) => Err(format!("--{key} takes {} or {}, not {w}", known[0], known[1])),
+                    None => Ok(known.map(|k| list.contains(&k))),
+                }
+            };
+            let [stringout, shots] = pick("what", "stringout,shots", ["stringout", "shots"])?;
+            let [h264, prores] = pick("codec", "h264", ["h264", "prores"])?;
+            let w = job.write_exports(&root, &seqs, &export::Options { stringout, shots, h264, prores, handles, prefix: opt("prefix").unwrap_or("SH").into() }, &on)?;
+            println!("{}\nWrote {}", w.summary, w.dir.display());
         }
         "prep" => {
             let options = prep::PrepOptions { prefix: opt("prefix").unwrap_or("SH").into(), handles };
