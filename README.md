@@ -7,7 +7,7 @@ Any edit in, checked and relinked, then built in After Effects, handed to Premie
 **Where it stands, December 2026**
 - **Works:** EDL, XML, AAF, OTIO, Premiere and After Effects projects in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects, Premiere, Resolve a clean conform package or movies out, and a comparison of what comes back.
 - **Tested in the real After Effects 26.5:** every frame right in every test edit, and 159 of 160 test colors ([how, and what the last one is](VERIFY.md)).
-- **Not yet:** a real job, the Premiere and Resolve files in the real applications (they pass every check outside them), updating the other apps when one saves, EXR pulls. There is no download yet; see [Build](#build).
+- **Not yet:** a real job, the Premiere and Resolve files in the real applications (they pass every check outside them), updating the other apps when one saves, EXR pulls. The [first Windows download](https://github.com/jdel0nAY/vfx-conform-manager/releases) (0.1.0) is older than this page: it has no Premiere or Resolve files, no `.prproj` or `.aep` reading and no movie export. For those, see [Build](#build).
 
 Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. If the edit does not say its size or frame rate, set them at the top. **Timeline** switches between the wide window and a small panel. The wide one has a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
 
