@@ -47,3 +47,19 @@ jobs:
           cargo build --release -p vcm-app --features custom-protocol 2>&1 | tee app.log || { grep -E '^error' -A5 app.log | head -30 | sed 's/^/::error::/'; exit 1; }
       - uses: actions/upload-artifact@v4
         with: { name: vcm-app, path: target/release/vcm-app.exe }
+  package:
+    needs: [engine, window]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: got }
+      - name: One folder to download
+        run: |
+          mkdir out
+          cp got/vcm/vcm.exe got/vcm-app/vcm-app.exe LICENSE THIRD-PARTY.txt docs/READ-ME-FIRST.txt adapters/aftereffects/export_edit.jsx out/
+          out/vcm.exe colors LogC | head -5
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: VFX-Conform-Manager-windows, path: out/ }

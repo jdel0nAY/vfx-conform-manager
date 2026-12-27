@@ -1,0 +1,17 @@
+VFX Conform Manager, early version
+
+1. Unzip the whole folder. Keep the files together.
+2. ffmpeg is not included. Put ffmpeg.exe and ffprobe.exe (6.1 or newer) next to
+   vcm-app.exe, or have them on the PATH. Builds: https://ffmpeg.org/download.html
+3. Start vcm-app.exe. The program is not signed, so Windows may say "Windows protected
+   your PC": More info, then Run anyway.
+4. Drop an edit on the window, then the footage folder, then the reference movie.
+
+vcm.exe is the same engine for the command line. Type "vcm" to see what it does.
+export_edit.jsx runs inside After Effects and saves an edit that only exists there.
+
+Your edit and footage are only read, never changed. Check the result before you rely on it:
+this version has been tested on made-up edits, not yet on a real job.
+
+What it reads, what it does not, and how it was tested:
+https://github.com/jdel0nAY/vfx-conform-manager
