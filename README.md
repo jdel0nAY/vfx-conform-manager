@@ -72,7 +72,7 @@ The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windo
 - New shots are found for a list with its own shot names, or by the original's file name. A folder name alone (`SH010/comp.0001.exr`) is not used; map those by hand.
 - The color setup in After Effects needs a version with OpenColorIO 2.5 (tested: 26.5). Its layers mix in linear light, so dissolves and soft edges look a little different from the viewer and the editor's movie.
 - Do not switch an open After Effects project to another config by hand: its effects remember a number in a menu, not a name.
-- After Effects can misread the colors of a movie that names its YUV matrix only in the container: seen with SD-sized files, which it takes for BT.601.
+- When the frames of a movie do not name their YUV matrix (only the container does), After Effects guesses from the size: BT.601 for SD, BT.709 for HD. A Rec.2020 file like that comes out slightly off there, and nowhere else.
 - A show's config packed as `.ocioz` has to be unpacked before building for After Effects.
 - Reference movies are 8-bit Rec.709 or sRGB. With an HDR or cinema view they are made through ACES SDR for Rec.1886, and the report says so. A config with only HDR or cinema views gets a warning in the report instead.
 - Converting is exact, not a lookup table, so it is slow: HD log footage through ACES 2.0 took about 0.3 seconds a frame on 4 cores, against 0.03 for Rec.709.

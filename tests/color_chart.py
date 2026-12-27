@@ -1,7 +1,8 @@
 """A colour chart in every kind of file, and the check of the movies made from it. The values are the official
 OpenColorIO's (core/tests/fixtures/color_truth.csv).
   tests/color_chart.py make FOLDER
-  tests/color_chart.py check FOLDER MOVIE VIEW [LIMIT of 255, 3 unless said]"""
+  tests/color_chart.py check FOLDER MOVIE VIEW [LIMIT of 255, 3 unless said]
+  tests/color_chart.py label MOVIE"""
 import csv, json, os, struct, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 1280, 720; P = W // 10  # HD, because programs guess the matrix of an untagged file from its size
@@ -53,4 +54,9 @@ def check(out, movie, view, limit=3):
     tags = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=color_space,color_transfer,color_primaries,color_range", "-of", "csv=p=0", movie], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
     if movie.endswith(".mp4") and tags != "tv,bt709,bt709,bt709": bad += 1; print("the movie's tags are", tags)
     print(f"movie chart, {view}: {seen} patches, {bad} wrong, worst difference {worst:.1f} of 255 (near black left out)"); sys.exit(bool(bad or not seen))
-make(sys.argv[2]) if sys.argv[1] == "make" else check(*sys.argv[2:])
+def label(path):
+    """Rec.2020 PQ in the frames too, as cameras and grading programs write it."""
+    b = bytearray(open(path, "rb").read()); at = b.find(b"icpf")
+    while at >= 0: b[at + 18:at + 21] = b"\x09\x10\x09"; at = b.find(b"icpf", at + 4)
+    open(path, "wb").write(b)
+{"make": make, "check": check, "label": label}[sys.argv[1]](*sys.argv[2:])

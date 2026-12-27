@@ -20,9 +20,10 @@ What it covers: 240 frames, 0 wrong, from an EDL, from two edits in one script a
 
 `node tests/ae_run.js FOLDER` rehearses step 2 in the stand-in.
 
-**Run on 26 December 2026, After Effects 26.5.4:** every scripted check passed; one Undo removed a whole build; all four conform movies had 240 frames, 0 wrong, and the difference with the reference was black (1 of 255 at most). Three measurements failed and are being looked at:
-- 5 of 160 colors, in two files that name their YUV matrix in the container but not in their frames. After Effects reads an SD-sized file like that as BT.601 (computing it that way gives its numbers to within 2 of 255). The chart is HD since then, to see what it does with real sizes.
-- The comp of `ae_edit.jsx` rendered mostly black in After Effects itself, which failed both comparisons with it: the test script had swapped in and out on most layers. Fixed since, not yet run again.
+**Run on 26 December 2026, After Effects 26.5.4.** No error, alert or question. Measured afterwards:
+- Every movie right on every frame: 240 of 240 from an EDL, from two edits in one script and with new shots; black against the reference (1 of 255 at most); what After Effects saved, read back (240 of 240).
+- An edit made in After Effects, saved, read by vcm and built again: 288 of 288 frames, 1 of 255 at most outside the dissolve.
+- Color: 159 of 160 patches. The one off is in a Rec.2020 PQ file whose frames do not name their YUV matrix, only the container does. After Effects then goes by size: BT.601 for SD, BT.709 for HD (computed that way, its numbers come out to within 2 of 255). The chart for this run has that file labelled in its frames since then; that has not been run in After Effects yet.
 
 Backwards layers, measured the same day: After Effects' own Time-Reverse Layer puts in and out 0.008 frames early (in 39.992, out 7.992) and shows frames 8 to 39; the same layer set by a script to exactly 40 and 8 shows 9 to 39. The export follows both. In the first case After Effects itself rendered one frame in the middle (16) black.
 

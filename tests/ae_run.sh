@@ -12,6 +12,8 @@ if [ "$1" = make ]; then
   cp tests/foreign.xml tests/ae_run.jsx tests/ae_edit.jsx adapters/aftereffects/export_edit.jsx "$W/"
   "$VCM" ae "$E/truth.edl" --fps 24 --size 640x360 --out "$W/offline" > /dev/null
   "$VCM" ae "$W/foreign.xml" --media "$E/media" --out "$W/foreign" > "$W/foreign.log"
+  # Without a matrix in its frames After Effects takes an HD file for BT.709, which is wrong for this one only.
+  "$PY" tests/color_chart.py label "$W/color/media/M_hdr.mov"
   set --; while IFS= read -r l; do set -- "$@" --color "$W/color/media/$l"; done < "$W/color/say.txt"
   "$VCM" ae "$W/color/chart.edl" --media "$W/color/media" --fps 24 --size 1280x720 "$@" --view "$A2" --out "$W/chart" > /dev/null
   echo "ready: $W/ae_run.jsx"; exit 0
