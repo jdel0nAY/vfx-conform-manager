@@ -9,7 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 use vcm_core::job::{Job, View, Written};
 use vcm_core::refcheck::Bars;
 use vcm_core::screen::{Image, Screen};
-use vcm_core::{FrameRate, ReadOptions, Result, prep::PrepOptions};
+use vcm_core::{ReadOptions, Result, prep::PrepOptions};
 
 #[derive(Default)]
 struct App {
@@ -145,7 +145,7 @@ async fn set_known(app: AppHandle, fps: Option<f64>, size: Option<(u32, u32)>) -
     if size.is_some_and(|(w, h)| !(16..=16384).contains(&w) || !(16..=16384).contains(&h)) {
         return Err("a picture is between 16 and 16384 pixels wide and high".into());
     }
-    change(app, move |job, tick| opened(job)?.set_known(ReadOptions { rate: fps.map(FrameRate::from_f64), size }, tick)).await
+    change(app, move |job, tick| opened(job)?.set_known(ReadOptions { rate: fps.map(vcm_core::job::typed_rate), size }, tick)).await
 }
 
 /// Width and height as two little-endian numbers, then the pixels, for each picture.

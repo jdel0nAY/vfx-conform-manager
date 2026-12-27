@@ -89,7 +89,7 @@ fn args() -> Result<Args> {
 
 fn rate(text: &str) -> Result<FrameRate> {
     let v: f64 = text.parse().ok().filter(|v| (1.0..=240.0).contains(v)).ok_or(format!("{text} is not a frame rate"))?;
-    Ok(FrameRate::from_f64(v))
+    Ok(job::typed_rate(v))
 }
 
 fn main() {

@@ -283,6 +283,16 @@ fn trouble_inside_a_nest_is_flagged() {
 }
 
 #[test]
+fn a_rate_as_people_write_it_is_the_exact_one() {
+    for (typed, base) in [(23.98, 24), (23.976, 24), (29.97, 30), (47.95, 48), (47.952, 48), (59.94, 60), (119.88, 120)] {
+        assert_eq!(job::typed_rate(typed).as_f64(), base as f64 * 1000.0 / 1001.0, "{typed}");
+    }
+    for whole in [5.0, 10.0, 12.0, 24.0, 25.0, 30.0, 48.0, 50.0, 60.0, 120.0] {
+        assert_eq!(job::typed_rate(whole).as_f64(), whole);
+    }
+}
+
+#[test]
 fn the_window_and_the_command_line_get_the_same_facts() {
     let dir = std::env::temp_dir().join(format!("vcm-job-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

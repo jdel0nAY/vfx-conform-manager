@@ -1080,6 +1080,12 @@ pub struct Item {
     pub action: String,
 }
 
+/// A frame rate as people write it: 23.98 and 47.95 are 24000/1001 and 48000/1001.
+pub fn typed_rate(v: f64) -> FrameRate {
+    let base = v.round();
+    if base >= 10.0 && (v - base * 1000.0 / 1001.0).abs() < 0.006 { FrameRate::new(base as i64 * 1000, 1001) } else { FrameRate::from_f64(v) }
+}
+
 fn same_rate(movie: Option<FrameRate>, edit: FrameRate) -> bool {
     movie.is_some_and(|r| (r.as_f64() - edit.as_f64()).abs() < 0.001)
 }
