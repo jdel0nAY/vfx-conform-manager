@@ -2,15 +2,20 @@
 
 Any edit in, checked and relinked, then built in After Effects or written out as a clean conform package.
 
-![The window with an edit open, its checks listed under a small timeline](docs/window.png)
-
 ![The wide window: a split of edit and reference over a timeline with thumbnails](docs/timeline.png)
 
-![Remap: shots of the edit on the left, new files on the right, split against the original](docs/remap.png)
+**Where it stands, December 2026**
+- **Works:** EDL, XML, AAF and OTIO in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects or a clean conform package out.
+- **Tested in the real After Effects 26.5:** every frame right in every test edit, and 159 of 160 test colors ([how, and what the last one is](VERIFY.md)).
+- **Not yet:** a real job, Premiere and Resolve as outputs, updating the other apps when one saves, EXR pulls. There is no download yet; see [Build](#build).
 
 Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. If the edit does not say its size or frame rate, set them at the top. **Timeline** switches between the wide window and a small panel. The wide one has a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
 
+![The window with an edit open, its checks listed under a small timeline](docs/window.png)
+
 A file with several sequences, or several files dropped together (one list per reel), shows a list to tick. Everything ticked is checked, built in one After Effects script, or prepped into one version with a folder each. Several reference movies dropped together go to the sequences they are named after.
+
+![Remap: shots of the edit on the left, new files on the right, split against the original](docs/remap.png)
 
 **New shots** puts VFX renders, comps or graded shots over the footage and keeps the cut:
 
@@ -29,7 +34,7 @@ A file with several sequences, or several files dropped together (one list per r
 - A graded Rec.709 or sRGB file stays exactly as it is. Source files are never changed.
 - **After Effects** is set up the same way, with the original files: 32 bit, OpenColorIO, one effect per clip into ACEScg, and the view on a layer on top. Switch that layer off to render ACEScg. The config goes next to the script and has the short list; with **Show all** ticked it has everything. A clip in a space outside the short list is named, and nothing is built until you tick it.
 
-Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Early days: every push is built and tested on Windows, and the first runs in the real After Effects (26.5) were frame-accurate, but it has not been used on a real job yet.
+Problems show on the small timeline and in the list under it; click one to see the shot and what will be done about it. Then build for After Effects or make the prep package. Every push is built and tested on Windows.
 
 The same engine runs from the command line:
 
