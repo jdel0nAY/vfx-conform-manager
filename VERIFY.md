@@ -46,6 +46,10 @@ The chart through those effects, with four small configs: in a fresh session eve
 
 `tests/color.sh` runs steps 2 to 4 in the stand-in, which copies the menu behaviour above. `tests/ae_color_probe.py` makes the script that asked After Effects.
 
+## Round Premiere, Resolve and After Effects
+
+`sh tests/apps_run.sh make FOLDER` makes one edit with a dissolve, a speed change, a backwards clip, a nest, a clip that is off, moves, opacity and eight blending modes, and `FOLDER/TODO.txt`, which says what to do in each app. Each app starts from what the one before saved. After each, `sh tests/apps_run.sh premiere|resolve|ae FOLDER` compares the cut list with the first one and every frame with the movie vcm wrote. **Pass: "all good" three times**, or every difference was named in the check for that app beforehand.
+
 ## Not covered yet
 Exported ProRes files have only been opened with ffmpeg so far. The Premiere and Resolve handoffs have not been run in those applications. Outside them, every sequence of 129 Premiere projects and 18 After Effects projects was written as XML and read back (27 December 2026): of 579 sequences and comps, 13 held only titles, and in the rest, titles aside, the only differences were width and height scaled apart, keys between two frames and blending modes the format does not have.
 
