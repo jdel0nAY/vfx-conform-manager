@@ -24,6 +24,8 @@ pub struct Options {
     /// Frames before and after what the edit uses, as far as the file goes.
     pub handles: i64,
     pub prefix: String,
+    pub step: i64,
+    pub pad: usize,
 }
 
 /// What is true for every movie of one export.

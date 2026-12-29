@@ -244,7 +244,7 @@ async fn build(app: AppHandle, target: vcm_core::App, seqs: Vec<usize>, out: Opt
 async fn build_prep(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, prefix: String, handles: i64) -> Result<Written> {
     let w = work(app.clone(), move |job, tick| {
         let j = opened(job)?;
-        j.write_prep(&out.unwrap_or_else(|| j.default_root()), &seqs, &PrepOptions { prefix, handles: handles.max(0) }, tick)
+        j.write_prep(&out.unwrap_or_else(|| j.default_root()), &seqs, &PrepOptions { prefix, handles: handles.max(0), ..PrepOptions::default() }, tick)
     })
     .await?;
     remember(&app, &w.file);
@@ -256,7 +256,7 @@ async fn build_prep(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, pref
 async fn build_movies(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, prefix: String, handles: i64, stringout: bool, shots: bool, h264: bool, prores: bool) -> Result<Written> {
     let w = work(app.clone(), move |job, tick| {
         let j = opened(job)?;
-        j.write_exports(&out.unwrap_or_else(|| j.default_root()), &seqs, &vcm_core::export::Options { stringout, shots, h264, prores, handles: handles.max(0), prefix }, tick)
+        j.write_exports(&out.unwrap_or_else(|| j.default_root()), &seqs, &vcm_core::export::Options { stringout, shots, h264, prores, handles: handles.max(0), prefix, step: 10, pad: 4 }, tick)
     })
     .await?;
     remember(&app, &w.file);

@@ -39,6 +39,10 @@ Effects (.aep, .aepx) project. Give several to work on them together, such as on
   --codec LIST     for `export`: h264, prores or both (default h264); prores is ProRes 4444
   --prefix TEXT    shot name prefix for prep and export (default SH)
   --handles N      frames before and after each shot: checked by prep, written by export (default 8)
+  --format FILE    the production's settings from EGGZ (eggz-conform.json): shot prefix, step and digits,
+                   handles, frame rate, size, the show's OpenColorIO config. Anything given as an option
+                   wins over the file; a file that is missing or not understood stops the run. Without
+                   --format a file named eggz-conform.json next to the first edit is used
 
 Footage and received files are only read. Existing files are never overwritten.";
 
@@ -82,7 +86,7 @@ fn args() -> Result<Args> {
             options.insert("show-all".to_string(), String::new());
             continue;
         }
-        let name = k.strip_prefix("--").filter(|n| ["seq", "for", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles", "what", "codec", "color", "view", "ocio"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
+        let name = k.strip_prefix("--").filter(|n| ["seq", "for", "media", "shots", "ref", "ref-bars", "fps", "size", "out", "prefix", "handles", "what", "codec", "color", "view", "ocio", "format"].contains(n)).ok_or(format!("unknown option {k}; see `vcm help`"))?;
         let value = it.next().ok_or(format!("{k} needs a value"))?;
         match name {
             "ref" => refs.push(value),
@@ -107,7 +111,26 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let a = args()?;
+    let mut a = args()?;
+    // The production's settings: --format, else eggz-conform.json beside the first edit.
+    let beside = a.edits.first().and_then(|e| e.parent()).map(|d| d.join("eggz-conform.json")).filter(|p| p.is_file());
+    let format = match a.options.get("format").map(PathBuf::from).or(beside) {
+        Some(p) => Some((p.clone(), format::read(&p)?)),
+        None => None,
+    };
+    if let Some((p, f)) = &format {
+        println!("Format: {}{}", p.display(), f.egg.as_ref().map(|e| format!(" ({e})")).unwrap_or_default());
+        let mut set = |k: &str, v: Option<String>| {
+            if let Some(v) = v {
+                a.options.entry(k.to_string()).or_insert(v);
+            }
+        };
+        set("prefix", f.prefix.clone());
+        set("handles", f.handles.map(|h| h.to_string()));
+        set("fps", f.fps.first().map(|r| r.to_string()));
+        set("size", f.size.map(|(w, h)| format!("{w}x{h}")));
+        set("ocio", f.ocio.clone());
+    }
     let opt = |k: &str| a.options.get(k).map(String::as_str);
     let movie = a.refs.first().map(|p| media::probe(p).map(|i| (p.clone(), i))).transpose()?;
     let size = opt("size").map(|t| t.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or(format!("{t} is not a size like 1920x1080"))).transpose()?;
@@ -195,7 +218,14 @@ fn run() -> Result<()> {
     for i in &seqs {
         job.set_sequence(*i)?;
         println!("{}", job.report(*i, app));
+        if let Some((_, f)) = &format {
+            let s = &job.edit.sequences[*i];
+            for n in f.notes(&s.name, s.rate, s.width, s.height) {
+                println!("Format: {n}");
+            }
+        }
     }
+    let (step, pad) = format.as_ref().map(|(_, f)| (f.step.unwrap_or(10), f.pad.unwrap_or(4))).unwrap_or((10, 4));
     let root = opt("out").map(PathBuf::from).unwrap_or_else(|| job.default_root());
     match a.command.as_str() {
         "ae" | "premiere" | "resolve" => {
@@ -216,11 +246,11 @@ fn run() -> Result<()> {
             };
             let [stringout, shots] = pick("what", "stringout,shots", ["stringout", "shots"])?;
             let [h264, prores] = pick("codec", "h264", ["h264", "prores"])?;
-            let w = job.write_exports(&root, &seqs, &export::Options { stringout, shots, h264, prores, handles, prefix: opt("prefix").unwrap_or("SH").into() }, &on)?;
+            let w = job.write_exports(&root, &seqs, &export::Options { stringout, shots, h264, prores, handles, prefix: opt("prefix").unwrap_or("SH").into(), step, pad }, &on)?;
             println!("{}\nWrote {}", w.summary, w.dir.display());
         }
         "prep" => {
-            let options = prep::PrepOptions { prefix: opt("prefix").unwrap_or("SH").into(), handles };
+            let options = prep::PrepOptions { prefix: opt("prefix").unwrap_or("SH").into(), handles, step, pad };
             let w = job.write_prep(&root, &seqs, &options, &on)?;
             print!("{}", w.summary);
             println!("\nWrote {}", w.dir.display());
