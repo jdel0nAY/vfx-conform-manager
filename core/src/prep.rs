@@ -10,11 +10,15 @@ pub struct PrepOptions {
     pub prefix: String,
     /// Handles asked for in the shot list, in frames.
     pub handles: i64,
+    /// Shot numbers go up by this much: 10, 20, 30 ...
+    pub step: i64,
+    /// Digits in a shot number: `SH_0010` is 4.
+    pub pad: usize,
 }
 
 impl Default for PrepOptions {
     fn default() -> Self {
-        PrepOptions { prefix: "SH".into(), handles: 8 }
+        PrepOptions { prefix: "SH".into(), handles: 8, step: 10, pad: 4 }
     }
 }
 
@@ -45,7 +49,7 @@ pub fn prepare(edit: &Edit, seq: usize, opts: &PrepOptions) -> (Edit, Vec<Change
     }
     let layers = drop_hidden(edit, s, layers, &mut changes);
     let mut tracks = compact(layers);
-    name_shots(&mut tracks, &opts.prefix);
+    name_shots(&mut tracks, opts);
     let clean = Sequence { tracks: tracks.into_iter().map(|clips| Track { enabled: true, clips }).collect(), ..s.clone() };
     out.sequences[seq] = clean;
     out.sequences.swap(0, seq);
@@ -196,7 +200,8 @@ fn compact(layers: Vec<Vec<Clip>>) -> Vec<Vec<Clip>> {
     tracks
 }
 
-fn name_shots(tracks: &mut [Vec<Clip>], prefix: &str) {
+fn name_shots(tracks: &mut [Vec<Clip>], opts: &PrepOptions) {
+    let (prefix, step, pad) = (opts.prefix.as_str(), opts.step.max(1), opts.pad.max(1));
     // A shot is a clip with nothing under its middle; what sits above it is a layer of that shot.
     let mut order: Vec<(i64, usize, usize)> = tracks.iter().enumerate().flat_map(|(t, v)| v.iter().enumerate().map(move |(i, c)| (c.cut, t, i))).collect();
     order.sort();
@@ -210,15 +215,15 @@ fn name_shots(tracks: &mut [Vec<Clip>], prefix: &str) {
     let mut n = 0;
     for (&(_, t, i), b) in order.iter().zip(&bases) {
         if b.is_none() {
-            n += 10;
-            names.insert((t, i), format!("{prefix}_{n:04}"));
+            n += step;
+            names.insert((t, i), format!("{prefix}_{n:0pad$}"));
         }
     }
     let mut layers = std::collections::HashMap::new();
     for (&(_, t, i), b) in order.iter().zip(&bases) {
         if let Some(b) = b {
             // The clip below may itself be a layer; its name leads back to the shot.
-            let shot = names.get(b).cloned().unwrap_or_else(|| format!("{prefix}_0000"));
+            let shot = names.get(b).cloned().unwrap_or_else(|| format!("{prefix}_{:0pad$}", 0));
             let shot = shot.split("_L").next().unwrap_or(&shot).to_string();
             let k = layers.entry(shot.clone()).or_insert(1);
             *k += 1;

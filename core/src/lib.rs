@@ -6,6 +6,7 @@ mod aep;
 pub mod color;
 pub mod compare;
 pub mod export;
+pub mod format;
 pub mod develop;
 pub mod job;
 pub mod link;

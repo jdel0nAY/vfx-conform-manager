@@ -57,6 +57,8 @@ vcm prep  R1.edl R2.edl R3.edl --media D:\job\footage --ref R1.mov --ref R2.mov 
 
 Reads CMX 3600 EDL, Final Cut Pro 7 / Premiere / Resolve XML, FCPXML, AAF, OpenTimelineIO, and Premiere (`.prproj`) and After Effects (`.aep`, `.aepx`) projects. Needs `ffmpeg` and `ffprobe` (tested with 6.1 and 9.1) next to the program or on the PATH, or a folder in `VCM_FFMPEG_DIR`.
 
+**A format file from EGGZ.** `--format eggz-conform.json` (or a file of that name next to the first edit) sets the production's shot prefix, number step and digits, handles, frame rate, picture size and the show's OCIO config. Any option you give still wins. `check` and `prep` say when a sequence has another frame rate or size than the file expects. A file from a newer schema is refused. The file is optional; without it nothing changes. Not used yet: keeping the shot names an edit already has (prep always names its shots).
+
 **prep** writes `EDITNAME_conform/Prep/v001/`: one EDL per track, one XML, a shot list with handles, a clean reference movie and one with the data in bars added above and below the picture.
 
 **ae** writes a script to run in After Effects. It adds one folder to the open project, in one undo step. If the project already holds something and has other color settings, it asks first.

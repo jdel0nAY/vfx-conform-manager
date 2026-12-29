@@ -728,7 +728,7 @@ impl Job {
         if !(options.h264 || options.prores) || !(options.stringout || options.shots) {
             return Err("choose the edit or the shots, and H.264 or ProRes".into());
         }
-        let prep = prep::PrepOptions { prefix: safe(&options.prefix), handles: options.handles };
+        let prep = prep::PrepOptions { prefix: safe(&options.prefix), handles: options.handles, step: options.step, pad: options.pad };
         let (mut total, mut plans) = (0, Vec::new());
         for i in seqs {
             let s = &self.edit.sequences[*i];
