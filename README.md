@@ -7,7 +7,7 @@ Any edit in, checked and relinked, then built in After Effects, handed to Premie
 **Where it stands, December 2026**
 - **Works:** EDL, XML, AAF, OTIO, Premiere and After Effects projects in; checks, relinking, the cut check against the editor's movie, new shots over the footage, color; After Effects, Premiere, Resolve a clean conform package or movies out, and a comparison of what comes back.
 - **Tested in the real After Effects 26.5:** every frame right in every test edit, and 159 of 160 test colors ([how, and what the last one is](VERIFY.md)).
-- **Not yet:** a real job, the Premiere and Resolve files in the real applications (they pass every check outside them), updating the other apps when one saves, EXR pulls. The [first Windows download](https://github.com/jdel0nAY/vfx-conform-manager/releases) (0.1.0) is older than this page: it has no Premiere or Resolve files, no `.prproj` or `.aep` reading and no movie export. For those, see [Build](#build).
+- **Not yet:** a real job, a pass in the real Premiere and Resolve (the first run there found mistakes, now fixed; [the second is still to be done](VERIFY.md)), updating the other apps when one saves, EXR pulls. The [first Windows download](https://github.com/jdel0nAY/vfx-conform-manager/releases) (0.1.0) is older than this page: it has no Premiere or Resolve files, no `.prproj` or `.aep` reading and no movie export, and **it shows the wrong part of a sped-up, slowed or backwards shot that comes from an XML**. For the fixed version, see [Build](#build).
 
 Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. If the edit does not say its size or frame rate, set them at the top. **Timeline** switches between the wide window and a small panel. The wide one has a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
 
@@ -82,7 +82,7 @@ cargo build --release -p vcm-app --features custom-protocol        the window, v
 The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windows 11), `libwebkit2gtk-4.1-dev` on Linux.
 
 ## Limits today
-- For Premiere and Resolve the XML has one scale for width and height, whole-frame keys with straight lines between them, ten blending modes and no effects, titles, ramps or sound.
+- For Premiere and Resolve the XML has one scale for width and height, whole-frame keys with straight lines between them, ten blending modes (Premiere drops "overlay") and no effects, titles, ramps or sound.
 - Movies hold no effects or titles. They are Rec.709 or sRGB: with an HDR or cinema view they are made through ACES SDR, like the reference movies. ProRes is written by ffmpeg, not by an Apple-licensed encoder.
 - AAF: speed changes and effects cannot be read. The check says so for the whole file, not per shot.
 - Final Cut XML speed ramps come through as a constant speed and are flagged on the shot.
