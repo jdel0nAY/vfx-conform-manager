@@ -72,6 +72,10 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
     if s.audio_clips > 0 {
         whole(Level::WillChange, format!("{} sound clip(s) are left out", s.audio_clips), "Use the reference movie for sound");
     }
+    let mixes = |c: &Clip| c.motion.blend.is_some() || c.motion.opacity.is_some();
+    if app == App::Premiere && s.clips().any(|(_, c)| c.enabled && mixes(c)) {
+        whole(Level::WillChange, "See-through or blended layers".into(), "Premiere mixes them in linear light, which looks different, unless \"Composite in Linear Color\" is off in the sequence settings");
+    }
     let mut inside = Vec::new();
     for (track, c) in s.clips() {
         let mut flag = |level, what: String, action: &str| out.push(Flag { level, track: track + 1, frame: c.cut, clip: c.name.clone(), what, action: action.into() });
@@ -82,7 +86,7 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
         } else if c.hold && !edit.media[c.media].still {
             flag(Level::WillChange, "Freeze frame".into(), to("Built with a time remap key", "Written as a speed of 0%; check which frame is held"));
         } else if c.is_retimed() && !edit.media[c.media].still {
-            flag(Level::WillChange, format!("Speed {:.2}%", c.speed * 100.0), to("Built with time remap keys; frame blending or optical flow is not carried", "Written as a constant speed; frame blending or optical flow is not carried"));
+            flag(Level::WillChange, format!("Speed {:.2}%", c.speed * 100.0), to("Built with time remap keys; frame blending or optical flow is not carried", "Written as a constant speed, in whole frames of the retimed clip, so its start can move by less than one of those; frame blending or optical flow is not carried"));
         }
         for e in &c.effects {
             flag(Level::Risky, if e.is_empty() { "Unnamed effect".into() } else { format!("Effect \"{e}\"") }, to("Left out; the layer has a marker with its name", "Left out; put it back by hand, or ask for the shot rendered"));
@@ -92,6 +96,7 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
         }
         match c.motion.blend.as_deref() {
             Some("other") => flag(Level::Risky, "A blending mode with no equivalent".into(), "Set to Normal, so it hides what is under it"),
+            Some("overlay") if app == App::Premiere => flag(Level::Risky, "Blending mode \"overlay\"".into(), "Premiere leaves it out when it imports the XML; set it again by hand"),
             Some(b) => flag(Level::WillChange, format!("Blending mode \"{b}\""), to("Set on the layer; in a comp that mixes in linear light it looks different", "Written in the XML; check the picture")),
             None => {}
         }
@@ -108,6 +113,9 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
         match &m.kind {
             MediaKind::Generator(g) => flag(Level::Risky, format!("Title or generator \"{g}\""), to("An empty placeholder is used", "Left out; it is in the reference movie")),
             MediaKind::Nested(n) => {
+                if app == App::Resolve {
+                    flag(Level::WillChange, "Nested sequence".into(), "Resolve opens it into its clips");
+                }
                 if *n < edit.sequences.len() && !seen.contains(n) {
                     seen.push(*n);
                     inside.extend(check_from(edit, *n, app, seen).into_iter().filter(|f| f.track > 0).map(|f| Flag { track: track + 1, frame: c.cut, clip: format!("{} > {}", c.name, f.clip), ..f }));

@@ -12,15 +12,21 @@ end
 local pool = project:GetMediaPool()
 
 local function check(timeline, wanted)
-  local there, right, odd = {}, 0, 0
+  local there, any, right, odd = {}, {}, 0, 0
   for track = 1, timeline:GetTrackCount("video") do
     for _, item in ipairs(timeline:GetItemListInTrack("video", track) or {}) do
       there[track .. " " .. item:GetStart() .. " " .. item:GetDuration()] = item
+      any[item:GetStart() .. " " .. item:GetDuration()] = item
     end
   end
   for _, c in ipairs(wanted) do
     local item = there[c.track .. " " .. c.from .. " " .. c.frames]
-    if not item then
+    local opened = not item and c.inside ~= nil
+    for _, i in ipairs(opened and c.inside or {}) do opened = opened and any[i[1] .. " " .. i[2]] ~= nil end
+    if opened then
+      right = right + 1
+      say(c.name .. " was opened into its " .. #c.inside .. " clips, and they are in place")
+    elseif not item then
       odd = odd + 1
       say("NOT THERE  V" .. c.track .. " frame " .. c.from .. ", " .. c.frames .. " long  " .. c.name)
     else

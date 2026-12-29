@@ -102,7 +102,7 @@ pub fn xml(edit: &Edit, s: &Sequence, title: &str) -> Result<(String, Vec<String
     let opts = ix::ExportOptions { relative_to: None, name: Some(title), catalog: &Standard, namespace: "vcm", xmeml_version: 4, fcpxml_version: Default::default() };
     let text = craft_timeline::fcp7::export(&x.p, id, &opts, &mut report).map_err(|e| e.to_string())?;
     x.lost.extend(report.entries.into_iter().map(|e| e.message));
-    Ok((text, x.lost))
+    Ok((crate::retime::to_apps(&text), x.lost))
 }
 
 struct Xml<'a> {

@@ -242,7 +242,7 @@ fn read_interchange(text: &str, format: Format, name: &str, base: Option<&str>) 
         if !text.contains("<xmeml") {
             return Err("this XML is not a Final Cut Pro or Premiere timeline".into());
         }
-        cleaned = without_empty_effects(text);
+        cleaned = crate::retime::from_apps(&without_empty_effects(text));
         cleaned.as_str()
     } else {
         text

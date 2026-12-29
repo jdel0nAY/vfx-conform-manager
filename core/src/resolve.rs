@@ -12,12 +12,21 @@ pub fn script(edit: &Edit, all: &[(usize, String, String)], file: &str) -> Strin
     for (seq, title, xml) in all {
         let s = &edit.sequences[*seq];
         data += &format!("  {{ title = {}, xml = {}, fps = {}, width = {}, height = {}, clips = {{\n", lua(title), lua(xml), lua(&rate(s)), s.width, s.height);
+        let open = crate::prep::opened(edit, *seq);
         for (ti, t) in s.tracks.iter().enumerate() {
             for (i, c) in t.clips.iter().enumerate().filter(|(_, c)| !matches!(edit.media[c.media].kind, MediaKind::Generator(_))) {
                 // As in the XML: clips meet at the cut and the dissolve lies over it.
                 let from = if c.fade_in > 0 { c.cut } else { c.rec_in };
                 let to = t.clips.get(i + 1).filter(|n| n.fade_in > 0 && n.rec_in < c.rec_out).map_or(c.rec_out, |n| n.cut);
                 data += &format!("    {{ track = {}, from = {}, frames = {}, file = {}, name = {} }},\n", ti + 1, from + s.start_tc, to - from, edit.media[c.media].link.is_some(), lua(&file_label(edit, c)));
+                // Resolve may open a nest: then its clips have to be there.
+                if matches!(edit.media[c.media].kind, MediaKind::Nested(_)) {
+                    let inside: Vec<String> = open.clips().filter(|(_, o)| o.enabled && o.rec_in >= from && o.rec_out <= to && !matches!(edit.media[o.media].kind, MediaKind::Nested(_)) && !s.clips().any(|(_, q)| (q.rec_in, q.rec_out, q.media) == (o.rec_in, o.rec_out, o.media))).map(|(_, o)| format!("{{ {}, {} }}", o.cut + s.start_tc, o.rec_out - o.cut)).collect();
+                    if !inside.is_empty() {
+                        data.truncate(data.len() - " },\n".len());
+                        data += &format!(", inside = {{ {} }} }},\n", inside.join(", "));
+                    }
+                }
             }
         }
         data += "  } },\n";

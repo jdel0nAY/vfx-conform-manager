@@ -199,6 +199,12 @@
 
     app.beginUndoGroup("VFX Conform Manager: " + data.name);
     try {
+        // Without a color setup layers mix the way they do in an editing app.
+        if (!data.color && app.project.linearBlending) {
+            if (app.project.items.length) {
+                problems.push("This project blends in linear light (Project Settings, Color), so dissolves and see-through layers look different from the edit.");
+            } else { app.project.linearBlending = false; }
+        }
         var root = folder(data.name + " (conform)");
         var footageFolder = folder("Footage", root);
         var offlineFolder = null;

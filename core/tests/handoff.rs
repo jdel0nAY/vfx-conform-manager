@@ -135,3 +135,46 @@ fn a_handoff_folder_has_the_xml_the_checks_and_for_resolve_a_script() {
     assert_eq!(again.version, "v002");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The numbers seen in the real applications on 27 December 2026: what Premiere 26.0 and Resolve 19.1
+/// wrote for a clip at 200% and a backwards one, and the source frames they played.
+#[test]
+fn retimed_clips_count_like_premiere_and_resolve() {
+    let item = |start: i64, i: i64, long: i64, speed: i64, back: &str| {
+        format!("<clipitem><name>a.mov</name><duration>{long}</duration><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate><start>{start}</start><end>{}</end><in>{i}</in><out>{}</out><file id=\"f\"><name>a.mov</name><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate><duration>300</duration></file><filter><effect><name>Time Remap</name><effectid>timeremap</effectid><parameter><parameterid>speed</parameterid><value>{speed}</value></parameter><parameter><parameterid>reverse</parameterid><value>{back}</value></parameter></effect></filter></clipitem>", start + 24, i + 24)
+    };
+    let doc = format!("<?xml version=\"1.0\"?><xmeml version=\"4\"><sequence id=\"s\"><name>S</name><rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate><media><video><track>{}{}{}</track></video></media></sequence></xmeml>", item(0, 60, 150, 200, "FALSE"), item(24, 120, 150, 200, "FALSE"), item(48, 100, 300, 100, "TRUE"));
+    let e = read::read_bytes(doc.as_bytes(), Some("xml"), "S", None, &ReadOptions::default()).unwrap();
+    let shown: Vec<(i64, i64)> = e.sequences[0].clips().map(|(_, c)| write::source_frames(&e, &e.sequences[0], c)).collect();
+    assert_eq!(shown, [(120, 166), (240, 286), (176, 199)]);
+    // And the same numbers go out again.
+    let (xml, _) = write::xml(&e, &e.sequences[0], "S").unwrap();
+    for (i, o) in [(60, 84), (120, 144), (100, 124)] {
+        assert!(xml.contains(&format!("<in>{i}</in>")) && xml.contains(&format!("<out>{o}</out>")), "{i}: {xml}");
+    }
+}
+
+/// Resolve lists a dissolve between clips that meet at the cut, but does not mix it.
+#[test]
+fn edges_under_a_dissolve_are_left_to_the_dissolve() {
+    let (xml, _) = write::xml(&full(), &full().sequences[0], "Outer").unwrap();
+    let flat = xml.split_whitespace().collect::<String>();
+    // The dissolve runs from 30 to 40 with the cut at 35; source 100 plays at 0 and source 200 at 30.
+    assert!(flat.contains("<start>0</start><end>-1</end><in>100</in><out>140</out>"), "{xml}");
+    assert!(flat.contains("<start>-1</start><end>90</end><in>200</in><out>260</out>"), "{xml}");
+}
+
+/// Resolve opens a nest into its clips: the same cut list, unless one of them is not the same.
+#[test]
+fn an_opened_nest_is_the_same_edit() {
+    let e = full();
+    let mut b = e.clone();
+    let nest = b.sequences[0].tracks[0].clips.iter().position(|c| c.name == "the nest").unwrap();
+    // The nest plays 150 to 200 and starts on its frame 5.
+    b.sequences[0].tracks[0].clips.splice(nest..=nest, [clip("in a", 0, 150, 165, 305), clip("in b", 1, 165, 200, 700)]);
+    assert_eq!(compare((&e, 0), (&b, 0)), Vec::<String>::new());
+    b.sequences[0].tracks[0].clips[nest].src_in = Some(FPS.tick_of(306));
+    assert_eq!(compare((&e, 0), (&b, 0)).len(), 1);
+    let flags = |app| preflight::check(&e, 0, app).iter().any(|f| f.what == "Nested sequence");
+    assert!(flags(App::Resolve) && !flags(App::Premiere));
+}

@@ -49,9 +49,20 @@ The chart through those effects, with four small configs: in a fresh session eve
 
 ## Round Premiere, Resolve and After Effects
 
-`sh tests/apps_run.sh make FOLDER` makes one edit with a dissolve, a speed change, a backwards clip, a nest, a clip that is off, moves, opacity and eight blending modes, and `FOLDER/TODO.txt`, which says what to do in each app. Each app starts from what the one before saved. After each, `sh tests/apps_run.sh premiere|resolve|ae FOLDER` compares the cut list with the first one and every frame with the movie vcm wrote. **Pass: "all good" three times**, or every difference was named in the check for that app beforehand.
+`sh tests/apps_run.sh make FOLDER` makes one edit with a dissolve, speed changes, a backwards clip, a freeze, a nest, a clip that is off, moves (one on a retimed clip), opacity and nine blending modes, and `FOLDER/TODO.txt`, which says what to do in each app. Each app starts from what the one before saved. After each, `sh tests/apps_run.sh premiere|resolve|ae FOLDER` compares the cut list with the first one and every frame with the movie vcm wrote. **Pass: "all good" three times**, or every difference was named in the check for that app beforehand.
+
+**First run, 27 December 2026, Premiere 26.0.0, Resolve 19.1.3.7, After Effects 26.5: failed, and useful.** Our own round trip could not see these, because the reader and the writer had the same mistake:
+- Final Cut XML counts the frames of a retimed clip, not of its file, and a backwards clip from its end. We counted source frames, so those shots played the wrong part. Fixed both ways, with the numbers of that run as a test (`core/src/retime.rs`).
+- Resolve listed a dissolve between clips that meet at the cut and did not mix it. The edges are now written the way Premiere and Resolve write them, under the dissolve. **Not confirmed in Resolve yet.**
+- Premiere drops the blending mode "overlay" on import. The check for Premiere says so now, and the edit above no longer has one.
+- Resolve opens a nest into its clips. The comparison and the import script accept that.
+- Premiere and After Effects mixed see-through layers in linear light. In Premiere that is a sequence setting, named in the check; an empty After Effects project is now set to mix like an editing app when the view is off. **Not confirmed yet.**
+
+The exported ProRes 4444 file opened and played in Premiere and in Resolve.
+
+The second run is still to be done.
 
 ## Not covered yet
-Exported ProRes files have only been opened with ffmpeg so far. The Premiere and Resolve handoffs have not been run in those applications. Outside them, every sequence of 129 Premiere projects and 18 After Effects projects was written as XML and read back (27 December 2026): of 579 sequences and comps, 13 held only titles, and in the rest, titles aside, the only differences were width and height scaled apart, keys between two frames and blending modes the format does not have.
+The Premiere and Resolve handoffs have not passed in those applications yet, see above. Outside them, every sequence of 129 Premiere projects and 18 After Effects projects was written as XML and read back (27 December 2026): of 579 sequences and comps, 13 held only titles, and in the rest, titles aside, the only differences were width and height scaled apart, keys between two frames and blending modes the format does not have.
 
 The window on Windows was tried by hand on 26 December 2026 (dialogs, dropping, playing, color, both builds, "Show"); its layout has changed since. Not tried: files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.

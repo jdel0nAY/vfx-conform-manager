@@ -149,7 +149,11 @@
         if (!title && !item) { return ""; }
         still = solid || title || Boolean(main && main.isStill);
         if (!still) { t = timing(layer, from, to, r, { rate: rateOf(item.frameRate) }); }
-        function when(f) { return Math.round(t.first / r.ticks + (t.reverse ? n - f : f) * t.speed); }
+        // Final Cut XML counts the frames of a retimed clip, not of its file, and a backwards clip from its end.
+        var retimed = !t.ramp && !t.hold && (t.reverse || t.speed !== 1), whole = item && item.duration ? item.duration : n / r.fps, own = item && !still ? rateOf(item.frameRate) : r;
+        whole = Math.max(1, Math.round(whole * own.fps)) * own.ticks;
+        function count(x) { return !retimed ? x : (t.reverse ? whole - x : x) / t.speed; }
+        function when(f) { return Math.round(count(t.first + (t.reverse ? n - f : f) * t.speed * r.ticks) / r.ticks); }
         if (!title && !layer.adjustmentLayer && !(solid && (item.width !== comp.width || item.height !== comp.height))) {
             c = moving(layer) ? n : 1;
             for (i = 0; i < c; i++) { poses.push(pose(layer, (from + i) / r.fps)); if (Math.abs(poses[i][4] - poses[i][5]) > 0.01) { stretched = true; } }
@@ -171,6 +175,7 @@
         if (t.ramp) { note("speed ramp, saved as a constant speed: " + comp.name + ", " + layer.name); }
         for (i = 0; i < extra.length; i++) { moves += filter(extra[i], "ae " + extra[i]); }
         if (!t.hold) { length = Math.round(length * t.speed); }
+        c = count(t.first); t.last = count(t.first + length); t.first = Math.min(c, t.last); t.last = Math.max(c, t.last);
         if (title || layer.adjustmentLayer) {
             c = title ? (kind === "ADBE Text Layer" ? "Text" : "Shape") : "Adjustment layer";
             body = "<effect>" + tag("name", c) + tag("effectid", "vcm:" + c) + tag("effecttype", "generator") + tag("mediatype", "video") + "</effect>";
@@ -180,8 +185,8 @@
         } else { body = nested ? sequence(item) : fileXml(item); }
         x = title || solid || layer.adjustmentLayer ? "generatoritem" : "clipitem";
         clips++;
-        return "<" + x + " id=\"clip-" + clips + "\">" + tag("name", layer.name) + tag("enabled", bool(on)) + tag("duration", Math.max(1, Math.round(((item && item.duration) || n / r.fps) * r.fps))) + rateXml(r) +
-            tag("start", from) + tag("end", to) + tag("in", Math.floor(t.first / r.ticks + 0.02)) + tag("out", Math.floor((t.first + length) / r.ticks + 0.02)) + tag("pproTicksIn", Math.round(t.first)) + tag("pproTicksOut", Math.round(t.first) + length) +
+        return "<" + x + " id=\"clip-" + clips + "\">" + tag("name", layer.name) + tag("enabled", bool(on)) + tag("duration", Math.max(1, Math.round(whole / (retimed ? t.speed : 1) / r.ticks))) + rateXml(r) +
+            tag("start", from) + tag("end", to) + tag("in", Math.floor(t.first / r.ticks + 0.02)) + tag("out", Math.floor(t.last / r.ticks + 0.02)) + tag("pproTicksIn", Math.round(t.first)) + tag("pproTicksOut", Math.round(t.last)) +
             (mode ? tag("compositemode", mode) : "") + body + moves + "</" + x + ">\n";
     }
 

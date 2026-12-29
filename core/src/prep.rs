@@ -68,6 +68,12 @@ pub fn prepare(edit: &Edit, seq: usize, opts: &PrepOptions) -> (Edit, Vec<Change
     (out, changes)
 }
 
+/// Sequence `seq` with its plain nests opened into their clips, which is how Resolve imports one.
+pub(crate) fn opened(edit: &Edit, seq: usize) -> Sequence {
+    let tracks = open_nests(edit, seq, &mut Vec::new(), 0).into_iter().map(|clips| Track { enabled: true, clips }).collect();
+    Sequence { tracks, ..edit.sequences[seq].clone() }
+}
+
 fn open_nests(edit: &Edit, seq: usize, changes: &mut Vec<Change>, depth: usize) -> Vec<Vec<Clip>> {
     let s = &edit.sequences[seq];
     let mut out = Vec::new();

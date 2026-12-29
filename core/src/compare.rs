@@ -1,6 +1,7 @@
 //! Is the edit that came back the same edit? Two cut lists side by side: what plays when, from which
 //! source frame, how fast, and where the picture sits. How it was built does not matter: a dissolve
-//! on one track and a fade over two layers are the same, and so are "fit to the frame" and its scale.
+//! on one track and a fade over two layers are the same, and so are "fit to the frame" and its
+//! scale, or a nest and the clips in it.
 use crate::ae::comp_frame;
 use crate::model::*;
 use crate::write::{file_label, fit_of, size_of, source_frames, source_tc, start_of};
@@ -52,6 +53,19 @@ pub fn compare(a: (&Edit, usize), b: (&Edit, usize)) -> Vec<String> {
     if s.start_tc != t.start_tc {
         out.push(format!("starts at {}, was {}", t.tc(0), s.tc(0)));
     }
+    // A nest on one side only: the other has it opened into its clips.
+    let nests = |e: &Edit, s: &Sequence| {
+        let mut n: Vec<(i64, String)> = rows(e, s).iter().filter(|r| matches!(e.media[r.c.media].kind, MediaKind::Nested(_))).map(|r| (r.c.rec_in, r.what.to_lowercase())).collect();
+        n.sort();
+        n
+    };
+    let (open_s, open_t);
+    let (s, t) = if nests(a.0, s) == nests(b.0, t) {
+        (s, t)
+    } else {
+        (open_s, open_t) = (crate::prep::opened(a.0, a.1), crate::prep::opened(b.0, b.1));
+        (&open_s, &open_t)
+    };
     let (mine, mut theirs) = (rows(a.0, s), rows(b.0, t).into_iter().map(Some).collect::<Vec<_>>());
     let mut pairs = Vec::new();
     for r in &mine {

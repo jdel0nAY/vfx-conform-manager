@@ -16,10 +16,11 @@ make) set -e; [ ! -e "$W" ] || { echo "$W already exists"; exit 1; }
   "$VCM" premiere "$W/round.xml" --media "$W/media" --out "$W/1_premiere" > "$W/1_premiere.log"
   "$VCM" export "$W/round.xml" --media "$W/media" --view off --what stringout --codec h264,prores --out "$W/picture" > "$W/picture.log"
   cat > "$W/TODO.txt" <<T
-Movies: 640 x 360, 24 fps, whole timeline (336 frames), no color conversion, ProRes 4444 or lossless.
+Movies: 640 x 360, 24 fps, whole timeline (448 frames), no color conversion, ProRes 4444, uncompressed or lossless.
 Write down the version of each app, and every warning word for word. Save everything in "back".
 
 1. PREMIERE, new project. File > Import: the .xml in 1_premiere/Premiere/v001.
+   Sequence > Sequence Settings: note whether "Composite in Linear Color" is on, then switch it off.
    Save the project as back/premiere.prproj. Export the timeline as Final Cut Pro XML, back/premiere.xml, and as a movie, back/premiere.mov.
    Import the .mov in picture/Exports/v001: does it open and play?
    Then: sh tests/apps_run.sh premiere FOLDER
@@ -27,7 +28,7 @@ Write down the version of each app, and every warning word for word. Save everyt
    Copy what the console says to back/resolve.txt. Export the timeline as FCP 7 XML, back/resolve.xml, and as a movie, back/resolve.mov.
    Import the .mov in picture/Exports/v001 here too.
    Then: sh tests/apps_run.sh resolve FOLDER
-3. AFTER EFFECTS, new project. File > Scripts > Run Script File: the .jsx in 3_ae/AfterEffects/v001.
+3. AFTER EFFECTS, new project. Note whether "Blend Colors Using 1.0 Gamma" is on (Project Settings, Color); leave it. File > Scripts > Run Script File: the .jsx in 3_ae/AfterEffects/v001.
    Save the project as back/ae.aep. Render the comp as back/ae.mov.
    Then: sh tests/apps_run.sh ae FOLDER
 T
