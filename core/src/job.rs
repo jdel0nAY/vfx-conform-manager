@@ -702,7 +702,7 @@ impl Job {
         for i in seqs {
             let title = format!("{}_{version}", self.title(*i));
             let file = dir.join(format!("{title}.xml"));
-            let (xml, lost) = write::xml_for(&edit, &edit.sequences[*i], &title, app == App::Premiere)?;
+            let (xml, lost) = write::xml(&edit, &edit.sequences[*i], &title)?;
             write_new(&file, &xml)?;
             let _ = writeln!(check, "{}", self.report(*i, app));
             lost.iter().for_each(|l| { let _ = writeln!(check, "  XML: {l}"); });

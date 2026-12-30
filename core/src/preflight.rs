@@ -84,11 +84,7 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
         } else if c.reverse {
             flag(Level::WillChange, format!("Plays backwards at {:.1}%", c.speed * 100.0), to("Built with time remap keys; check the first and last frame", "Written as a reverse speed; check the first and last frame"));
         } else if c.hold && !edit.media[c.media].still {
-            flag(Level::WillChange, "Freeze frame".into(), match app {
-                App::Ae => "Built with a time remap key",
-                App::Premiere => "Written as a clip so slow that it stays on its frame; Premiere does not import a speed of 0%",
-                App::Resolve => "Written as a speed of 0%; check which frame is held",
-            });
+            flag(Level::WillChange, "Freeze frame".into(), to("Built with a time remap key", "Written as a clip so slow that it stays on its frame; the application does not import a speed of 0%"));
         } else if c.is_retimed() && !edit.media[c.media].still {
             flag(Level::WillChange, format!("Speed {:.2}%", c.speed * 100.0), to("Built with time remap keys; frame blending or optical flow is not carried", if app == App::Resolve && c.speed < 1.0 { "Written as a constant speed; between two source frames Resolve shows the next one, After Effects and Premiere the one before. Frame blending or optical flow is not carried" } else { "Written as a constant speed, in whole frames of the retimed clip, so its start can move by less than one of those; frame blending or optical flow is not carried" }));
         }

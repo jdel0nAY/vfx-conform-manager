@@ -295,6 +295,10 @@ fn read_interchange(text: &str, format: Format, name: &str, base: Option<&str>) 
                 c.src_tc = file.start_tc.map(|tc| tc + nearest(file.rate.unwrap_or(rate), src));
                 c.ramp = ramps.contains(&ti.name) || ti.effect(craft_timeline::fx::TIME_REMAP).is_some_and(|e| e.is_animated());
                 read_motion(ti, &mut c);
+                // A freeze as the applications write one, however they counted it.
+                if !c.hold && !c.reverse && crate::retime::frozen(c.speed, c.len() as f64) && c.motion.all().all(|a| a.keys.is_empty()) {
+                    (c.hold, c.speed) = (true, 1.0);
+                }
                 ids.insert(ti.id, clips.len());
                 clips.push(c);
             }

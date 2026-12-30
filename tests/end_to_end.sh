@@ -37,6 +37,8 @@ for t in premiere resolve; do "$VCM" $t "$W/truth.edl" --media "$W/media" --fps 
 for t in Premiere Resolve; do "$VCM" compare "$W/truth.edl" "$W/hand/$t/v001/truth_v001.xml" --fps 24 --size 640x360 | grep -q "The same cut list"; done
 if "$VCM" compare "$W/truth.edl" "$W/ae_edit.xml" --fps 24 --size 640x360 > /dev/null 2>&1; then echo "two different edits compared as the same"; exit 1; fi
 if command -v lua5.1 > /dev/null; then lua5.1 tests/resolve_stand_in.lua "$W"/hand/Resolve/v001/truth_v001_import.lua; fi
+"$VCM" ae "$W/truth.edl" --media "$W/media" --fps 24 --size 640x360 --view off --out "$W/plain" > /dev/null
+VCM_LINEAR=1 node tests/ae_stand_in.js "$W"/plain/AfterEffects/v001/*_build.jsx
 # Movies: the whole edit and every shot with its handles, in both kinds.
 "$VCM" export "$W/truth.edl" --media "$W/media" --fps 24 --size 640x360 --codec h264,prores --out "$W/movies" > /dev/null
 for x in mp4 mov; do "$PY" tests/check_movie.py "$W/movies/Exports/v001/truth_v001_stringout.$x"; done

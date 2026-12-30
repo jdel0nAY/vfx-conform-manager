@@ -7,9 +7,10 @@
 //!   note 0 to 0, and Resolve holds the first clip until its end.
 //! - Premiere writes the ticks of a retimed clip in source time, and the frames it adds under a
 //!   dissolve are as many source frames as the dissolve has, not as many as it plays.
-//! - Premiere takes a speed of 0% for 100%, so a freeze for Premiere is a clip too slow to leave its frame.
+//! - Both take a speed of 0% for 100%, so a freeze is written as a clip too slow to leave its frame. (Marked
+//!   as a still it moves in Premiere, and shows the first frame of the file in Resolve.)
 //!
-//! Seen in Premiere 26.0 and Resolve 19.1, 27 and 29 December 2026.
+//! Seen in Premiere 26.0 and Resolve 19.1, 27 to 30 December 2026.
 use roxmltree::Node;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -75,10 +76,9 @@ fn under(clip: Node, after: bool) -> f64 {
 }
 
 /// What the writer made, the way the applications read it.
-pub(crate) fn to_apps(text: &str, premiere: bool) -> String {
+pub(crate) fn to_apps(text: &str) -> String {
     let ratio = "<wipecode>0</wipecode><wipeaccuracy>100</wipeaccuracy><startratio>0</startratio><endratio>1</endratio><reverse>FALSE</reverse>";
-    let text = rewrite(text, true);
-    let text = if premiere { freezes(&text, true) } else { text };
+    let text = freezes(&rewrite(text, true), true);
     // The words the writer puts at the end of every picture transition, and only there.
     let mut parts = text.split("<effecttype>transition</effecttype>");
     let mut out = parts.next().unwrap_or_default().to_string();
@@ -102,6 +102,11 @@ fn freezes(text: &str, out: bool) -> String {
         let (Some(first), Some(last), Some(e)) = (number(clip, "in"), number(clip, "out"), clip.children().filter(|f| f.has_tag_name("filter")).filter_map(|f| child(f, "effect")).find(|e| word(*e, "effectid") == Some("timeremap"))) else { continue };
         let (v, back, _) = speed(clip);
         let len = last - first;
+        // What it plays, where that is known: an application may write more.
+        let len = match (number(clip, "start"), number(clip, "end"), rate(clip), clip.ancestors().skip(1).find(|a| a.has_tag_name("sequence")).and_then(rate)) {
+            (Some(a), Some(b), Some(own), Some(fps)) if a >= 0.0 && b > a => (b - a) * own / fps,
+            _ => len,
+        };
         let (new, from) = match out {
             true if v <= 1e-6 => (crawl(len), first / crawl(len)),
             false if !back && frozen(v, len) => (0.0, (first * v).round()),

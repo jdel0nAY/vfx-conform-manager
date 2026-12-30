@@ -69,7 +69,14 @@ The exported ProRes 4444 file opened and played in Premiere and in Resolve.
 - Between two source frames of the 50% clip Resolve shows the next one, Premiere and After Effects the one before. The check for Resolve says so, and the picture comparison allows it there; under the second dissolve those six frames are left out.
 - Premiere's XML of that clip read back 3 source frames early: under a dissolve it writes as many extra source frames as the dissolve has, whatever the speed. The reader knows that now, with Premiere's own lines as a test.
 
-For the third run there is also `probe.xml`: the dissolve and the freeze written several ways. `tests/apps_run.sh probe FOLDER` says which ones the apps took.
+`probe.xml` holds the dissolve and the freeze written several ways. `tests/apps_run.sh probe FOLDER` says which ones the apps took.
+
+**Third run, 30 December 2026, same versions: one fault left.** Wrong pictures of 448: Premiere 0, Resolve 24, After Effects 23.
+- Right now: both dissolves in Resolve, the freeze in Premiere, mixing in After Effects, and the whole picture in Premiere.
+- The freeze moved in Resolve, and After Effects was built from what Resolve saved. We still wrote it as 0% there. The probe shows that 1% holds in both applications and 0% in neither, so both get 1% now. **Not confirmed in the whole edit.**
+- The 24th in Resolve is the last frame, which shows the next source frame as said above; the comparison had nothing to hold it against and now leaves it out.
+- Premiere's XML of the freeze was read as a clip at 1%. It is read as a freeze now.
+- After Effects starts new projects with the settings of the last one, so the script also changed those. It says so now.
 
 ## Not covered yet
 The Premiere and Resolve handoffs have not passed in those applications yet, see above. Outside them, every sequence of 129 Premiere projects and 18 After Effects projects was written as XML and read back (27 December 2026): of 579 sequences and comps, 13 held only titles, and in the rest, titles aside, the only differences were width and height scaled apart, keys between two frames and blending modes the format does not have.

@@ -31,7 +31,7 @@ Write down the version of each app, and every warning word for word. Save everyt
    Import the .mov in picture/Exports/v001 here too.
    In another new project: import probe.xml, export its 264 frames as back/probe_resolve.mov.
    Then: sh tests/apps_run.sh resolve FOLDER
-3. AFTER EFFECTS, new project. Note whether "Linearize working color space" and "Blend Colors Using 1.0 Gamma" are on (Project Settings, Color), before and after the script; leave them. File > Scripts > Run Script File: the .jsx in 3_ae/AfterEffects/v001.
+3. AFTER EFFECTS, new project. Note whether "Linearize working color space" and "Blend Colors Using 1.0 Gamma" are on (Project Settings, Color), before and after the script, and what it says. Put your own setting back when you are done. File > Scripts > Run Script File: the .jsx in 3_ae/AfterEffects/v001.
    Save the project as back/ae.aep. Render the comp as back/ae.mov.
    Then: sh tests/apps_run.sh ae FOLDER
 T

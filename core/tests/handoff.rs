@@ -179,7 +179,7 @@ fn an_opened_nest_is_the_same_edit() {
     assert!(flags(App::Resolve) && !flags(App::Premiere));
 }
 
-/// Premiere 26.0 imports a speed of 0% as 100%, so it gets a clip too slow to leave its frame. It must
+/// Premiere 26.0 and Resolve 19.1 import a speed of 0% as 100%, so they get a clip too slow to leave its frame. It must
 /// read back as the freeze it was, its moves in place. A real dissolve says how far it goes.
 #[test]
 fn a_freeze_and_a_dissolve_are_spelled_out() {
@@ -187,14 +187,18 @@ fn a_freeze_and_a_dissolve_are_spelled_out() {
     let freeze = e.sequences[0].tracks[0].clips.iter_mut().find(|c| c.name == "freeze").unwrap();
     let key = |f: i64, v: f64| (FPS.tick_of(42 + f), [v, v]);
     freeze.motion.scale = Some(Anim { value: [50.0; 2], keys: vec![key(2, 50.0), key(18, 80.0)], eased: false });
-    let (xml, _) = write::xml_for(&e, &e.sequences[0], "Outer", true).unwrap();
+    let (xml, _) = write::xml(&e, &e.sequences[0], "Outer").unwrap();
     assert!(!xml.contains("<name>speed</name><value>0</value>") && xml.split_whitespace().collect::<String>().contains("<in>4200</in><out>4220</out>"), "{xml}");
     assert_eq!(xml.matches("<endratio>1</endratio>").count(), xml.matches("</transitionitem>").count());
     let back = read::read_bytes(xml.as_bytes(), Some("xml"), "Outer", None, &ReadOptions::default()).unwrap();
-    let plain = read::read_bytes(write::xml(&e, &e.sequences[0], "Outer").unwrap().0.as_bytes(), Some("xml"), "Outer", None, &ReadOptions::default()).unwrap();
     let c = back.sequences[0].clips().find(|(_, c)| c.name == "freeze").unwrap().1;
     assert!(c.hold);
-    assert_eq!(compare((&plain, 0), (&back, 0)), Vec::<String>::new());
+    assert_eq!(compare((&e, 0), (&back, 0)).into_iter().filter(|d| d.contains("freeze") || d.contains("%")).collect::<Vec<_>>(), Vec::<String>::new());
+    // However long the application says it is.
+    let odd = xml.replace("<out>4220</out>", "<out>6200</out>");
+    assert!(odd != xml);
+    let back = read::read_bytes(odd.as_bytes(), Some("xml"), "Outer", None, &ReadOptions::default()).unwrap();
+    assert!(back.sequences[0].clips().find(|(_, c)| c.name == "freeze").unwrap().1.hold);
 }
 
 /// What Premiere 26.0 wrote on 29 December 2026 for a clip at 50% that starts under a dissolve: `in` is

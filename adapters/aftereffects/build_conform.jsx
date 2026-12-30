@@ -5,7 +5,7 @@
     if (!app.project) { app.newProject(); }
 
     var MARK = "vcm";
-    var problems = [];
+    var problems = [], switched = "";
 
     function folder(name, parent) {
         var f = app.project.items.addFolder(name);
@@ -205,8 +205,10 @@
             if (!app.project.items.length) {
                 try { app.project.linearizeWorkingSpace = false; } catch (e3) {}
                 try { app.project.linearBlending = false; } catch (e4) {}
+                switched = "This project no longer blends in linear light, so layers mix as in the edit. After Effects starts its next new projects the same way: to get your setting back, turn on \"Linearize working color space\" or \"Blend colors using 1.0 gamma\" in Project Settings, Color, in a new project.";
             }
             if (app.project.linearBlending || app.project.linearizeWorkingSpace) {
+                switched = "";
                 problems.push("This project blends in linear light (Project Settings, Color: \"Linearize working color space\" or \"Blend colors using 1.0 gamma\"), so dissolves and see-through layers look different from the edit. Switch both off, or keep them if that is what you want.");
             }
         }
@@ -269,6 +271,6 @@
     }
     if (oldMenu) { problems.unshift("After Effects still lists the color spaces of an earlier config. Colors may be wrong: close After Effects, start it again and build in a new project."); }
     if (problems.length) {
-        alert("The conform was built with " + problems.length + " problem(s):\n\n" + problems.slice(0, 15).join("\n") + (problems.length > 15 ? "\n..." : ""));
-    }
+        alert("The conform was built with " + problems.length + " problem(s):\n\n" + problems.slice(0, 15).join("\n") + (problems.length > 15 ? "\n..." : "") + (switched ? "\n\n" + switched : ""));
+    } else if (switched) { alert("The conform was built.\n\n" + switched); }
 }(VCM_DATA));

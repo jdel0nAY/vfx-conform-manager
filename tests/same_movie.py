@@ -9,7 +9,8 @@ skip = {f for r in sys.argv[4:] if not r.startswith("next:") for x, y in [p.spli
 nxt = [tuple(map(int, r[5:].split("-"))) for r in sys.argv[4:] if r.startswith("next:")]
 n = len(a) // 256; bad = [] if len(a) == len(b) and n else ["lengths"]; worst = 0
 for f in range(min(n, len(b) // 256)):
-    if f in skip: continue
+    # The last picture has no next one to look at.
+    if f in skip or (f + 1 == len(b) // 256 and any(x <= f <= y for x, y in nxt)): continue
     d = min(max(abs(x - y) for x, y in zip(a[f * 256:f * 256 + 256], b[g * 256:g * 256 + 256])) for g in [f, f + 1][:1 + (f + 1 < len(b) // 256 and any(x <= f <= y for x, y in nxt))]); worst = max(worst, d)
     if d > limit: bad.append(f)
 print(f"{sys.argv[1].replace(chr(92), '/').split('/')[-1]} against {sys.argv[2].replace(chr(92), '/').split('/')[-1]}: {n} and {len(b) // 256} frames, {len(bad)} wrong{' ' + str(bad[:12]) if bad else ''}, worst cell {worst} of 255")

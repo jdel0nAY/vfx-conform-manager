@@ -83,7 +83,7 @@ function run(file, exists = () => true, probe = () => ({ width: 640, height: 360
       addNull: d => { const l = layerOf({ name: "Null", width: 100, height: 100, duration: d, solid: [1, 1, 1] }, c); l.nullLayer = true; return l; } }, "layers");
     return item(c);
   };
-  const project = strict({ bitsPerChannel: 8, colorManagementSystem: 0, ocioConfigurationFile: "ACES 1.2", workingSpace: "None", linearize: true, blendLinear: true, get linearizeWorkingSpace() { return this.linearize; }, set linearizeWorkingSpace(v) { this.linearize = v; }, get linearBlending() { return this.linearize || this.blendLinear; }, set linearBlending(v) { if (this.linearize) throw Error("greyed out"); this.blendLinear = v; }, selection: [], get activeItem() { return log.open; }, items: strict({ get length() { return log.items.length; }, addFolder: name => item({ type: "folder", name }), addComp: comp }, "items", i => log.items[i - 1]),
+  const project = strict({ bitsPerChannel: 8, colorManagementSystem: 0, ocioConfigurationFile: "ACES 1.2", workingSpace: "None", linearize: !!process.env.VCM_LINEAR, blendLinear: !!process.env.VCM_LINEAR, get linearizeWorkingSpace() { return this.linearize; }, set linearizeWorkingSpace(v) { this.linearize = v; }, get linearBlending() { return this.linearize || this.blendLinear; }, set linearBlending(v) { if (this.linearize) throw Error("greyed out"); this.blendLinear = v; }, selection: [], get activeItem() { return log.open; }, items: strict({ get length() { return log.items.length; }, addFolder: name => item({ type: "folder", name }), addComp: comp }, "items", i => log.items[i - 1]),
     importPlaceholder(name, width, height, fps, duration) { if (width < 4 || height < 4 || fps < 1 || fps > 99 || !(duration > 0 && duration <= 10800)) throw Error(`bad placeholder ${width}x${height} ${fps} ${duration}`); return item({ type: "footage", name, width, height, fps, duration, placeholder: true }); },
     importFile(o) { const p = probe(o.file.path); return item({ type: "footage", name: o.file.path.split("/").pop(), path: o.file.path, ...p, sequence: !!o.sequence }); } }, "project");
   const world = { app: strict({ project, newProject() {}, beginUndoGroup() { log.undo++; }, endUndoGroup() { log.undo += 100; } }, "app"),
@@ -122,5 +122,8 @@ if (require.main === module) {
   if (new Set(footage).size !== footage.length) { bad++; console.log("a file was imported twice"); }
   const frames = Math.round(main.duration * main.fps);
   console.log(`After Effects stand-in: ${frames} frames (want ${total}), ${bad} wrong, ${main.stack.length} layers, undo ${log.undo === 101 ? "one step" : "BROKEN"}, alerts ${log.alerts.length}`);
-  process.exit(bad || frames !== total || log.undo !== 101 || log.alerts.length ? 1 : 0);
+  // A new project that blends in linear light: switched off, and said.
+  const said = process.env.VCM_LINEAR ? +(log.alerts.length === 1 && log.alerts[0].startsWith("The conform was built.\n\nThis project no longer blends")) : 0;
+  if (process.env.VCM_LINEAR && !said) { bad++; console.log("linear blending: not switched off or not said"); }
+  process.exit(bad || frames !== total || log.undo !== 101 || log.alerts.length !== said ? 1 : 0);
 }
