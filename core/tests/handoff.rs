@@ -196,3 +196,20 @@ fn a_freeze_and_a_dissolve_are_spelled_out() {
     assert!(c.hold);
     assert_eq!(compare((&plain, 0), (&back, 0)), Vec::<String>::new());
 }
+
+/// What Premiere 26.0 wrote on 29 December 2026 for a clip at 50% that starts under a dissolve: `in` is
+/// six source frames before the cut, though only three play there. It shows source 20 to 46.
+#[test]
+fn premieres_own_frames_under_a_dissolve() {
+    let r = "<rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>";
+    let clip = |start: i64, end: i64, i: i64, o: i64, long: i64, more: &str| format!("<clipitem><name>a.mov</name><duration>{long}</duration>{r}<start>{start}</start><end>{end}</end><in>{i}</in><out>{o}</out>{more}<file id=\"f\"><name>a.mov</name>{r}<duration>300</duration></file>");
+    let half = "<filter><effect><name>Time Remap</name><effectid>timeremap</effectid><parameter><parameterid>speed</parameterid><value>50</value></parameter></effect></filter></clipitem>";
+    let ticks = "<pproTicksIn>179928000000</pproTicksIn><pproTicksOut>497448000000</pproTicksOut>";
+    let mix = format!("<transitionitem>{r}<start>394</start><end>406</end><alignment>center</alignment><effect><name>Cross Dissolve</name><effectid>Cross Dissolve</effectid><effecttype>transition</effecttype><mediatype>video</mediatype></effect></transitionitem>");
+    for ticks in [ticks, ""] {
+        let doc = format!("<?xml version=\"1.0\"?><xmeml version=\"5\"><sequence id=\"s\"><name>S</name>{r}<media><video><track>{}</clipitem>{mix}{}{half}</track></video></media></sequence></xmeml>", clip(240, -1, 120, 286, 300, ""), clip(-1, 448, 34, 94, 600, ticks));
+        let e = read::read_bytes(doc.as_bytes(), Some("xml"), "S", None, &ReadOptions::default()).unwrap();
+        let shown: Vec<(i64, i64)> = e.sequences[0].clips().map(|(_, c)| write::source_frames(&e, &e.sequences[0], c)).collect();
+        assert_eq!(shown, [(120, 285), (20, 46)], "{ticks}");
+    }
+}

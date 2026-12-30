@@ -61,12 +61,13 @@ The chart through those effects, with four small configs: in a fresh session eve
 The exported ProRes 4444 file opened and played in Premiere and in Resolve.
 
 **Second run, 29 December 2026, same versions: failed, with less wrong.** Speed changes, backwards clips and the opened nest are right in all three. Wrong pictures of 448: Premiere 31, Resolve 74, After Effects 101.
-- Resolve still did not mix the dissolves. It held the first clip until their end. Premiere's own files give a dissolve a start and an end ratio and ours did not; they do now. **Not confirmed.**
+- Resolve still did not mix the dissolves. It held the first clip until their end. Our file did not say how far a dissolve goes; both Premiere and Resolve then noted it as 0 to 0 in their own exports. It says 0 to 1 now. **Not confirmed in Resolve.**
 - Premiere imports a freeze (speed 0%) as 100%. For Premiere it is now a clip so slow that it stays on its frame. **Not confirmed.**
 - Premiere drops "subtract" too. The check says so, and the edit no longer has it.
 - In Premiere, see-through layers match once "Composite in Linear Color" is off. It is on after an import.
 - After Effects had "Linearize working color space" on, which keeps linear blending on. The script now switches both off in an empty project and says so when it cannot. **Not confirmed.**
-- Still open: Resolve shows other frames on every second frame of the 50% clip, and Premiere's XML of that clip reads back 3 source frames early.
+- Between two source frames of the 50% clip Resolve shows the next one, Premiere and After Effects the one before. The check for Resolve says so, and the picture comparison allows it there; under the second dissolve those six frames are left out.
+- Premiere's XML of that clip read back 3 source frames early: under a dissolve it writes as many extra source frames as the dissolve has, whatever the speed. The reader knows that now, with Premiere's own lines as a test.
 
 For the third run there is also `probe.xml`: the dissolve and the freeze written several ways. `tests/apps_run.sh probe FOLDER` says which ones the apps took.
 

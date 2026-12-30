@@ -90,7 +90,7 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
                 App::Resolve => "Written as a speed of 0%; check which frame is held",
             });
         } else if c.is_retimed() && !edit.media[c.media].still {
-            flag(Level::WillChange, format!("Speed {:.2}%", c.speed * 100.0), to("Built with time remap keys; frame blending or optical flow is not carried", "Written as a constant speed, in whole frames of the retimed clip, so its start can move by less than one of those; frame blending or optical flow is not carried"));
+            flag(Level::WillChange, format!("Speed {:.2}%", c.speed * 100.0), to("Built with time remap keys; frame blending or optical flow is not carried", if app == App::Resolve && c.speed < 1.0 { "Written as a constant speed; between two source frames Resolve shows the next one, After Effects and Premiere the one before. Frame blending or optical flow is not carried" } else { "Written as a constant speed, in whole frames of the retimed clip, so its start can move by less than one of those; frame blending or optical flow is not carried" }));
         }
         for e in &c.effects {
             flag(Level::Risky, if e.is_empty() { "Unnamed effect".into() } else { format!("Effect \"{e}\"") }, to("Left out; the layer has a marker with its name", "Left out; put it back by hand, or ask for the shot rendered"));

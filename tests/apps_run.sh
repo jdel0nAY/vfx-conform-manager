@@ -9,7 +9,7 @@
 cd "$(dirname "$0")/.."; W="$2"; VCM="${VCM:-$PWD/target/release/vcm}"; PY="${PY:-python3}"; B="$W/back"; bad=0
 t() { "$@" || { bad=$((bad + 1)); echo "  FAIL"; }; }
 back() { for f in "$@"; do [ -s "$B/$f" ] || { echo "missing: $B/$f"; exit 1; }; done; }
-picture() { t "$PY" tests/same_movie.py "$B/$1" "$W"/picture/Exports/v001/*_stringout.mp4 12; }
+picture() { f="$1"; shift; t "$PY" tests/same_movie.py "$B/$f" "$W"/picture/Exports/v001/*_stringout.mp4 12 "$@"; }
 end() { [ $bad = 0 ] && echo "$1: all good" || { echo "$1: $bad check(s) failed"; exit 1; }; }
 case "$1" in
 make) set -e; [ ! -e "$W" ] || { echo "$W already exists"; exit 1; }
@@ -43,7 +43,8 @@ premiere) back premiere.prproj premiere.xml premiere.mov
   [ -d "$W/2_resolve" ] || "$VCM" resolve "$B/premiere.xml" --media "$W/media" --out "$W/2_resolve" > "$W/2_resolve.log"
   end Premiere ;;
 resolve) back resolve.xml resolve.mov resolve.txt
-  cat "$B/resolve.txt"; t "$VCM" compare "$W/round.xml" "$B/resolve.xml"; picture resolve.mov
+  cat "$B/resolve.txt"; t "$VCM" compare "$W/round.xml" "$B/resolve.xml"; # The half speed clip: between two source frames Resolve shows the next one. Under the dissolve that cannot be told apart.
+  picture resolve.mov 395-395,397-397,399-399,401-401,403-403,405-405 next:406-447
   t "$VCM" ae "$B/resolve.xml" --media "$W/media" --view off --out "$W/3_ae" > "$W/3_ae.log"; end Resolve ;;
 ae) back ae.aep ae.mov
   t "$VCM" compare "$W/round.xml" "$B/ae.aep"; picture ae.mov; end "After Effects" ;;

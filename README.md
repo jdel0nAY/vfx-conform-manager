@@ -82,6 +82,7 @@ cargo build --release -p vcm-app --features custom-protocol        the window, v
 The window uses [Tauri](https://tauri.app) 2: WebView2 on Windows (part of Windows 11), `libwebkit2gtk-4.1-dev` on Linux.
 
 ## Limits today
+- At half speed and the like, Resolve shows the next source frame where Premiere and After Effects show the one before.
 - For Premiere and Resolve the XML has one scale for width and height, whole-frame keys with straight lines between them, ten blending modes (Premiere drops "overlay" and "subtract") and no effects, titles, ramps or sound.
 - Movies hold no effects or titles. They are Rec.709 or sRGB: with an HDR or cinema view they are made through ACES SDR, like the reference movies. ProRes is written by ffmpeg, not by an Apple-licensed encoder.
 - AAF: speed changes and effects cannot be read. The check says so for the whole file, not per shot.

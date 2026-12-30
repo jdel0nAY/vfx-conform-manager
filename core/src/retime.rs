@@ -3,8 +3,10 @@
 //! - On a clip with another speed, `in`, `out`, `duration` and keyframe times count frames of the
 //!   retimed clip: at 200% frame 30 shows source frame 60. A backwards clip counts from its end.
 //! - A clip edge under a dissolve is -1, and `in` or `out` then reach over the whole dissolve.
-//! - A dissolve says how far it goes, 0 to 1. Without that Resolve lists it but holds the first clip
-//!   until its end. (Premiere writes it; that this is the cause in Resolve is not confirmed yet.)
+//! - A dissolve says how far it goes, 0 to 1. Without that Premiere and Resolve both
+//!   note 0 to 0, and Resolve holds the first clip until its end.
+//! - Premiere writes the ticks of a retimed clip in source time, and the frames it adds under a
+//!   dissolve are as many source frames as the dissolve has, not as many as it plays.
 //! - Premiere takes a speed of 0% for 100%, so a freeze for Premiere is a clip too slow to leave its frame.
 //!
 //! Seen in Premiere 26.0 and Resolve 19.1, 27 and 29 December 2026.
@@ -56,6 +58,20 @@ fn crawl(len: f64) -> f64 {
 /// Whether a clip is that slow: a freeze by another name.
 pub(crate) fn frozen(speed: f64, len: f64) -> bool {
     speed > 0.0 && speed < 0.0101 && speed * len < 1.0
+}
+
+/// Sequence frames between the cut and the far end of the dissolve over an edge of -1.
+fn under(clip: Node, after: bool) -> f64 {
+    if number(clip, if after { "end" } else { "start" }) != Some(-1.0) {
+        return 0.0;
+    }
+    let (Some((a, b)), Some(t)) = (beside(clip, after), if after { clip.next_sibling_element() } else { clip.prev_sibling_element() }) else { return 0.0 };
+    let cut = match word(t, "alignment") {
+        Some("start" | "start-black") => a,
+        Some("end" | "end-black") => b,
+        _ => ((a + b) / 2.0).floor(),
+    };
+    if after { b - cut } else { cut - a }
 }
 
 /// What the writer made, the way the applications read it.
@@ -145,7 +161,11 @@ fn rewrite(text: &str, out: bool) -> String {
         let (v, back, counts) = speed(clip);
         let (Some(start), Some(end), Some(first), Some(last)) = (number(clip, "start"), number(clip, "end"), number(clip, "in"), number(clip, "out")) else { continue };
         // The ticks say the same moment more finely; when they mean something else they are left out.
-        let ticks = [("pproTicksIn", first), ("pproTicksOut", last)].map(|(tag, f)| number(clip, tag).map(|t| t / TICKS * own).filter(|t| (t - f).abs() <= 1.0));
+        let ticks = [("pproTicksIn", first), ("pproTicksOut", last)].map(|(tag, f)| {
+            let t = number(clip, tag)? / TICKS * own;
+            let source = !out && counts && (t - f * v).abs() < (t - f).abs();
+            Some(if source { t / v } else { t }).filter(|t| (t - f).abs() <= 1.0)
+        });
         let (a, b) = (ticks[0].unwrap_or(first), ticks[1].unwrap_or(last));
         let held = clip.children().any(|f| f.has_tag_name("filter")) && v <= 1e-6;
         let file = child(clip, "file").or(child(clip, "sequence")).and_then(|f| f.attribute("id")).and_then(|id| lengths.get(id)).map(|(d, r)| d * own / r);
@@ -197,6 +217,11 @@ fn rewrite(text: &str, out: bool) -> String {
             if start >= 0.0 && end >= 0.0 && (v - 1.0).abs() > 1e-6 && ((b - a).abs() - len * v).abs() < ((b - a).abs() - len).abs() {
                 continue;
             }
+            // What Premiere added under a dissolve, back to what plays there.
+            let (h, t) = (under(clip, false), under(clip, true));
+            let more = (h + t) * k * (1.0 / v - 1.0);
+            let plays = if end < 0.0 { beside(clip, true).map_or(end, |x| x.1) } else { end } - if start < 0.0 { beside(clip, false).map_or(start, |x| x.0) } else { start };
+            let (a, b) = if more.abs() > 0.5 && (b - a - plays * k - more).abs() < more.abs() / 2.0 { (a + h * k * (1.0 / v - 1.0), b - t * k * (1.0 / v - 1.0)) } else { (a, b) };
             total = file.or(number(clip, "duration").map(|d| d * v)).unwrap_or(b * v);
             (from, to) = if back { ((total - b * v).max(0.0), (total - a * v).max(0.0)) } else { (a * v, b * v) };
         }
