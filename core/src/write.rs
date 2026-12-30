@@ -95,6 +95,11 @@ pub fn edl(edit: &Edit, s: &Sequence, track: usize, title: &str) -> String {
 /// A Final Cut Pro 7 XML, the timeline format Premiere and Resolve both import. Also what it could not
 /// carry, by name.
 pub fn xml(edit: &Edit, s: &Sequence, title: &str) -> Result<(String, Vec<String>)> {
+    xml_for(edit, s, title, false)
+}
+
+/// The same; Premiere needs its freezes written another way.
+pub fn xml_for(edit: &Edit, s: &Sequence, title: &str, premiere: bool) -> Result<(String, Vec<String>)> {
     let mut x = Xml { edit, p: ix::Project::new(title), items: vec![None; edit.media.len()], lost: Vec::new() };
     let seq = x.sequence(s, 0)?;
     let id = x.p.add_item(title, ix::Label::Forest, ix::ItemKind::Sequence(Box::new(seq)), None);
@@ -102,7 +107,7 @@ pub fn xml(edit: &Edit, s: &Sequence, title: &str) -> Result<(String, Vec<String
     let opts = ix::ExportOptions { relative_to: None, name: Some(title), catalog: &Standard, namespace: "vcm", xmeml_version: 4, fcpxml_version: Default::default() };
     let text = craft_timeline::fcp7::export(&x.p, id, &opts, &mut report).map_err(|e| e.to_string())?;
     x.lost.extend(report.entries.into_iter().map(|e| e.message));
-    Ok((crate::retime::to_apps(&text), x.lost))
+    Ok((crate::retime::to_apps(&text, premiere), x.lost))
 }
 
 struct Xml<'a> {

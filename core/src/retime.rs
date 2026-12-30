@@ -3,9 +3,11 @@
 //! - On a clip with another speed, `in`, `out`, `duration` and keyframe times count frames of the
 //!   retimed clip: at 200% frame 30 shows source frame 60. A backwards clip counts from its end.
 //! - A clip edge under a dissolve is -1, and `in` or `out` then reach over the whole dissolve.
-//!   With clips that meet at the cut instead, Resolve lists the dissolve but does not mix.
+//! - A dissolve says how far it goes, 0 to 1. Without that Resolve lists it but holds the first clip
+//!   until its end. (Premiere writes it; that this is the cause in Resolve is not confirmed yet.)
+//! - Premiere takes a speed of 0% for 100%, so a freeze for Premiere is a clip too slow to leave its frame.
 //!
-//! Seen in Premiere 26.0 and Resolve 19.1, 27 December 2026.
+//! Seen in Premiere 26.0 and Resolve 19.1, 27 and 29 December 2026.
 use roxmltree::Node;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -47,13 +49,80 @@ fn beside(clip: Node, after: bool) -> Option<(f64, f64)> {
     Some((number(n?, "start")?, number(n?, "end")?))
 }
 
+/// The slowest speed Premiere has is 0.01%; the slowest that still stays on one frame for `len` frames.
+fn crawl(len: f64) -> f64 {
+    [0.01, 0.001].into_iter().find(|v| v * len < 0.5).unwrap_or(0.0001)
+}
+/// Whether a clip is that slow: a freeze by another name.
+pub(crate) fn frozen(speed: f64, len: f64) -> bool {
+    speed > 0.0 && speed < 0.0101 && speed * len < 1.0
+}
+
 /// What the writer made, the way the applications read it.
-pub(crate) fn to_apps(text: &str) -> String {
-    rewrite(text, true)
+pub(crate) fn to_apps(text: &str, premiere: bool) -> String {
+    let ratio = "<wipecode>0</wipecode><wipeaccuracy>100</wipeaccuracy><startratio>0</startratio><endratio>1</endratio><reverse>FALSE</reverse>";
+    let text = rewrite(text, true);
+    let text = if premiere { freezes(&text, true) } else { text };
+    // The words the writer puts at the end of every picture transition, and only there.
+    let mut parts = text.split("<effecttype>transition</effecttype>");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        out += "<effecttype>transition</effecttype>";
+        out += &p.replacen("<mediatype>video</mediatype>", &format!("<mediatype>video</mediatype>{ratio}"), 1);
+    }
+    out
 }
 /// What an application wrote, in source frames.
 pub(crate) fn from_apps(text: &str) -> String {
-    rewrite(text, false)
+    rewrite(&freezes(text, false), false)
+}
+
+/// A freeze as a very slow clip, or that back to a speed of 0%.
+fn freezes(text: &str, out: bool) -> String {
+    let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(doc) = roxmltree::Document::parse_with_options(text, opts) else { return text.into() };
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for clip in doc.descendants().filter(|n| n.has_tag_name("clipitem")) {
+        let (Some(first), Some(last), Some(e)) = (number(clip, "in"), number(clip, "out"), clip.children().filter(|f| f.has_tag_name("filter")).filter_map(|f| child(f, "effect")).find(|e| word(*e, "effectid") == Some("timeremap"))) else { continue };
+        let (v, back, _) = speed(clip);
+        let len = last - first;
+        let (new, from) = match out {
+            true if v <= 1e-6 => (crawl(len), first / crawl(len)),
+            false if !back && frozen(v, len) => (0.0, (first * v).round()),
+            _ => continue,
+        };
+        let mut set = |n: Option<Node>, value: String| {
+            if let Some(r) = n.and_then(|n| n.first_child()).map(|n| n.range()) {
+                edits.push((r, value));
+            }
+        };
+        set(child(clip, "in"), format!("{from:.0}"));
+        set(child(clip, "out"), format!("{:.0}", from + len));
+        if let Some(d) = number(clip, "duration") {
+            set(child(clip, "duration"), format!("{:.0}", if out { d / new } else { d * v }));
+        }
+        set(e.children().find(|p| word(*p, "parameterid") == Some("speed")).and_then(|p| child(p, "value")), format!("{}", new * 100.0));
+        for k in clip.descendants().filter(|n| n.has_tag_name("when") && !n.ancestors().any(|a| a == e)) {
+            if let Some(w) = k.text().and_then(|t| t.trim().parse::<f64>().ok()) {
+                set(Some(k), format!("{:.0}", w - first + from));
+            }
+        }
+        for tag in ["pproTicksIn", "pproTicksOut"] {
+            if let Some(n) = child(clip, tag) {
+                edits.push((n.range(), String::new()));
+            }
+        }
+    }
+    apply(text, edits)
+}
+
+fn apply(text: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
+    edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
+    let mut text = text.to_string();
+    for (r, new) in edits {
+        text.replace_range(r, &new);
+    }
+    text
 }
 
 fn rewrite(text: &str, out: bool) -> String {
@@ -167,10 +236,5 @@ fn rewrite(text: &str, out: bool) -> String {
             edits.extend(keys.iter().map(|n| n.range()).zip(texts));
         }
     }
-    edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
-    let mut text = text.to_string();
-    for (r, new) in edits {
-        text.replace_range(r, &new);
-    }
-    text
+    apply(text, edits)
 }

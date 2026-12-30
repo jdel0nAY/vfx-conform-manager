@@ -200,10 +200,15 @@
     app.beginUndoGroup("VFX Conform Manager: " + data.name);
     try {
         // Without a color setup layers mix the way they do in an editing app.
-        if (!data.color && app.project.linearBlending) {
-            if (app.project.items.length) {
-                problems.push("This project blends in linear light (Project Settings, Color), so dissolves and see-through layers look different from the edit.");
-            } else { app.project.linearBlending = false; }
+        // "Linearize working color space" keeps linear blending on, so it goes first.
+        if (!data.color && (app.project.linearBlending || app.project.linearizeWorkingSpace)) {
+            if (!app.project.items.length) {
+                try { app.project.linearizeWorkingSpace = false; } catch (e3) {}
+                try { app.project.linearBlending = false; } catch (e4) {}
+            }
+            if (app.project.linearBlending || app.project.linearizeWorkingSpace) {
+                problems.push("This project blends in linear light (Project Settings, Color: \"Linearize working color space\" or \"Blend colors using 1.0 gamma\"), so dissolves and see-through layers look different from the edit. Switch both off, or keep them if that is what you want.");
+            }
         }
         var root = folder(data.name + " (conform)");
         var footageFolder = folder("Footage", root);

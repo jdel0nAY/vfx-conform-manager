@@ -49,7 +49,7 @@ The chart through those effects, with four small configs: in a fresh session eve
 
 ## Round Premiere, Resolve and After Effects
 
-`sh tests/apps_run.sh make FOLDER` makes one edit with a dissolve, speed changes, a backwards clip, a freeze, a nest, a clip that is off, moves (one on a retimed clip), opacity and nine blending modes, and `FOLDER/TODO.txt`, which says what to do in each app. Each app starts from what the one before saved. After each, `sh tests/apps_run.sh premiere|resolve|ae FOLDER` compares the cut list with the first one and every frame with the movie vcm wrote. **Pass: "all good" three times**, or every difference was named in the check for that app beforehand.
+`sh tests/apps_run.sh make FOLDER` makes one edit with a dissolve, speed changes, a backwards clip, a freeze, a nest, a clip that is off, moves (one on a retimed clip), opacity and eight blending modes, and `FOLDER/TODO.txt`, which says what to do in each app. Each app starts from what the one before saved. After each, `sh tests/apps_run.sh premiere|resolve|ae FOLDER` compares the cut list with the first one and every frame with the movie vcm wrote. **Pass: "all good" three times**, or every difference was named in the check for that app beforehand.
 
 **First run, 27 December 2026, Premiere 26.0.0, Resolve 19.1.3.7, After Effects 26.5: failed, and useful.** Our own round trip could not see these, because the reader and the writer had the same mistake:
 - Final Cut XML counts the frames of a retimed clip, not of its file, and a backwards clip from its end. We counted source frames, so those shots played the wrong part. Fixed both ways, with the numbers of that run as a test (`core/src/retime.rs`).
@@ -60,7 +60,15 @@ The chart through those effects, with four small configs: in a fresh session eve
 
 The exported ProRes 4444 file opened and played in Premiere and in Resolve.
 
-The second run is still to be done.
+**Second run, 29 December 2026, same versions: failed, with less wrong.** Speed changes, backwards clips and the opened nest are right in all three. Wrong pictures of 448: Premiere 31, Resolve 74, After Effects 101.
+- Resolve still did not mix the dissolves. It held the first clip until their end. Premiere's own files give a dissolve a start and an end ratio and ours did not; they do now. **Not confirmed.**
+- Premiere imports a freeze (speed 0%) as 100%. For Premiere it is now a clip so slow that it stays on its frame. **Not confirmed.**
+- Premiere drops "subtract" too. The check says so, and the edit no longer has it.
+- In Premiere, see-through layers match once "Composite in Linear Color" is off. It is on after an import.
+- After Effects had "Linearize working color space" on, which keeps linear blending on. The script now switches both off in an empty project and says so when it cannot. **Not confirmed.**
+- Still open: Resolve shows other frames on every second frame of the 50% clip, and Premiere's XML of that clip reads back 3 source frames early.
+
+For the third run there is also `probe.xml`: the dissolve and the freeze written several ways. `tests/apps_run.sh probe FOLDER` says which ones the apps took.
 
 ## Not covered yet
 The Premiere and Resolve handoffs have not passed in those applications yet, see above. Outside them, every sequence of 129 Premiere projects and 18 After Effects projects was written as XML and read back (27 December 2026): of 579 sequences and comps, 13 held only titles, and in the rest, titles aside, the only differences were width and height scaled apart, keys between two frames and blending modes the format does not have.

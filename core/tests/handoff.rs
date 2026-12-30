@@ -178,3 +178,21 @@ fn an_opened_nest_is_the_same_edit() {
     let flags = |app| preflight::check(&e, 0, app).iter().any(|f| f.what == "Nested sequence");
     assert!(flags(App::Resolve) && !flags(App::Premiere));
 }
+
+/// Premiere 26.0 imports a speed of 0% as 100%, so it gets a clip too slow to leave its frame. It must
+/// read back as the freeze it was, its moves in place. A real dissolve says how far it goes.
+#[test]
+fn a_freeze_and_a_dissolve_are_spelled_out() {
+    let mut e = full();
+    let freeze = e.sequences[0].tracks[0].clips.iter_mut().find(|c| c.name == "freeze").unwrap();
+    let key = |f: i64, v: f64| (FPS.tick_of(42 + f), [v, v]);
+    freeze.motion.scale = Some(Anim { value: [50.0; 2], keys: vec![key(2, 50.0), key(18, 80.0)], eased: false });
+    let (xml, _) = write::xml_for(&e, &e.sequences[0], "Outer", true).unwrap();
+    assert!(!xml.contains("<name>speed</name><value>0</value>") && xml.split_whitespace().collect::<String>().contains("<in>4200</in><out>4220</out>"), "{xml}");
+    assert_eq!(xml.matches("<endratio>1</endratio>").count(), xml.matches("</transitionitem>").count());
+    let back = read::read_bytes(xml.as_bytes(), Some("xml"), "Outer", None, &ReadOptions::default()).unwrap();
+    let plain = read::read_bytes(write::xml(&e, &e.sequences[0], "Outer").unwrap().0.as_bytes(), Some("xml"), "Outer", None, &ReadOptions::default()).unwrap();
+    let c = back.sequences[0].clips().find(|(_, c)| c.name == "freeze").unwrap().1;
+    assert!(c.hold);
+    assert_eq!(compare((&plain, 0), (&back, 0)), Vec::<String>::new());
+}

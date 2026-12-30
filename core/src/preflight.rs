@@ -74,7 +74,7 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
     }
     let mixes = |c: &Clip| c.motion.blend.is_some() || c.motion.opacity.is_some();
     if app == App::Premiere && s.clips().any(|(_, c)| c.enabled && mixes(c)) {
-        whole(Level::WillChange, "See-through or blended layers".into(), "Premiere mixes them in linear light, which looks different, unless \"Composite in Linear Color\" is off in the sequence settings");
+        whole(Level::WillChange, "See-through or blended layers".into(), "Premiere mixes them in linear light, which looks different, unless \"Composite in Linear Color\" is off in the sequence settings; it is on after an import");
     }
     let mut inside = Vec::new();
     for (track, c) in s.clips() {
@@ -84,7 +84,11 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
         } else if c.reverse {
             flag(Level::WillChange, format!("Plays backwards at {:.1}%", c.speed * 100.0), to("Built with time remap keys; check the first and last frame", "Written as a reverse speed; check the first and last frame"));
         } else if c.hold && !edit.media[c.media].still {
-            flag(Level::WillChange, "Freeze frame".into(), to("Built with a time remap key", "Written as a speed of 0%; check which frame is held"));
+            flag(Level::WillChange, "Freeze frame".into(), match app {
+                App::Ae => "Built with a time remap key",
+                App::Premiere => "Written as a clip so slow that it stays on its frame; Premiere does not import a speed of 0%",
+                App::Resolve => "Written as a speed of 0%; check which frame is held",
+            });
         } else if c.is_retimed() && !edit.media[c.media].still {
             flag(Level::WillChange, format!("Speed {:.2}%", c.speed * 100.0), to("Built with time remap keys; frame blending or optical flow is not carried", "Written as a constant speed, in whole frames of the retimed clip, so its start can move by less than one of those; frame blending or optical flow is not carried"));
         }
@@ -96,7 +100,7 @@ fn check_from(edit: &Edit, seq: usize, app: App, seen: &mut Vec<usize>) -> Vec<F
         }
         match c.motion.blend.as_deref() {
             Some("other") => flag(Level::Risky, "A blending mode with no equivalent".into(), "Set to Normal, so it hides what is under it"),
-            Some("overlay") if app == App::Premiere => flag(Level::Risky, "Blending mode \"overlay\"".into(), "Premiere leaves it out when it imports the XML; set it again by hand"),
+            Some(b @ ("overlay" | "subtract")) if app == App::Premiere => flag(Level::Risky, format!("Blending mode \"{b}\""), "Premiere leaves it out when it imports the XML; set it again by hand"),
             Some(b) => flag(Level::WillChange, format!("Blending mode \"{b}\""), to("Set on the layer; in a comp that mixes in linear light it looks different", "Written in the XML; check the picture")),
             None => {}
         }

@@ -4,6 +4,7 @@
 #   sh tests/apps_run.sh premiere FOLDER    after Premiere: compares, writes the files for Resolve
 #   sh tests/apps_run.sh resolve FOLDER     after Resolve: compares, writes the script for After Effects
 #   sh tests/apps_run.sh ae FOLDER          after After Effects: compares
+#   sh tests/apps_run.sh probe FOLDER       what the apps made of probe.xml, in words
 # With a finished vcm instead of the sources: VCM=path/to/vcm.exe PY=python in front. FOLDER must be a full path.
 cd "$(dirname "$0")/.."; W="$2"; VCM="${VCM:-$PWD/target/release/vcm}"; PY="${PY:-python3}"; B="$W/back"; bad=0
 t() { "$@" || { bad=$((bad + 1)); echo "  FAIL"; }; }
@@ -12,7 +13,7 @@ picture() { t "$PY" tests/same_movie.py "$B/$1" "$W"/picture/Exports/v001/*_stri
 end() { [ $bad = 0 ] && echo "$1: all good" || { echo "$1: $bad check(s) failed"; exit 1; }; }
 case "$1" in
 make) set -e; [ ! -e "$W" ] || { echo "$W already exists"; exit 1; }
-  mkdir -p "$B"; "$PY" tests/make_media.py "$W/media"; "$PY" tests/make_round.py "$W/round.xml"
+  mkdir -p "$B"; "$PY" tests/make_media.py "$W/media"; "$PY" tests/make_round.py "$W/round.xml" "$W/probe.xml" "file://localhost/$(echo "$W" | sed "s,^/,,")/media/"
   "$VCM" premiere "$W/round.xml" --media "$W/media" --out "$W/1_premiere" > "$W/1_premiere.log"
   "$VCM" export "$W/round.xml" --media "$W/media" --view off --what stringout --codec h264,prores --out "$W/picture" > "$W/picture.log"
   cat > "$W/TODO.txt" <<T
@@ -23,12 +24,14 @@ Write down the version of each app, and every warning word for word. Save everyt
    Sequence > Sequence Settings: note whether "Composite in Linear Color" is on, then switch it off.
    Save the project as back/premiere.prproj. Export the timeline as Final Cut Pro XML, back/premiere.xml, and as a movie, back/premiere.mov.
    Import the .mov in picture/Exports/v001: does it open and play?
+   Import probe.xml too, "Composite in Linear Color" off, and export its 264 frames as back/probe_premiere.mov.
    Then: sh tests/apps_run.sh premiere FOLDER
 2. RESOLVE, new project. Workspace > Console, Lua: dofile([[full path of the .lua in 2_resolve/Resolve/v001]])
    Copy what the console says to back/resolve.txt. Export the timeline as FCP 7 XML, back/resolve.xml, and as a movie, back/resolve.mov.
    Import the .mov in picture/Exports/v001 here too.
+   In another new project: import probe.xml, export its 264 frames as back/probe_resolve.mov.
    Then: sh tests/apps_run.sh resolve FOLDER
-3. AFTER EFFECTS, new project. Note whether "Blend Colors Using 1.0 Gamma" is on (Project Settings, Color); leave it. File > Scripts > Run Script File: the .jsx in 3_ae/AfterEffects/v001.
+3. AFTER EFFECTS, new project. Note whether "Linearize working color space" and "Blend Colors Using 1.0 Gamma" are on (Project Settings, Color), before and after the script; leave them. File > Scripts > Run Script File: the .jsx in 3_ae/AfterEffects/v001.
    Save the project as back/ae.aep. Render the comp as back/ae.mov.
    Then: sh tests/apps_run.sh ae FOLDER
 T
@@ -44,5 +47,6 @@ resolve) back resolve.xml resolve.mov resolve.txt
   t "$VCM" ae "$B/resolve.xml" --media "$W/media" --view off --out "$W/3_ae" > "$W/3_ae.log"; end Resolve ;;
 ae) back ae.aep ae.mov
   t "$VCM" compare "$W/round.xml" "$B/ae.aep"; picture ae.mov; end "After Effects" ;;
-*) sed -n 2,7p tests/apps_run.sh; exit 1 ;;
+probe) for f in "$B"/probe_*.mov; do echo "$f"; "$PY" tests/read_probe.py "$f"; done ;;
+*) sed -n 2,8p tests/apps_run.sh; exit 1 ;;
 esac

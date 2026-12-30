@@ -273,6 +273,10 @@ fn timing(x: &Objects, item: &Item, p: &Placed, m: &Media, c: &mut Clip, rate: F
     }
     let len = c.span(rate);
     c.src_in = Some(start);
+    if crate::retime::frozen(c.speed, c.len() as f64) {
+        (c.hold, c.speed) = (true, 1.0);
+        return clock;
+    }
     if let Some(mode) = p.text(p.video, "FrameHold").filter(|m| *m != "0") {
         c.hold = true;
         c.speed = 1.0;
