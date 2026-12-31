@@ -20,6 +20,16 @@ struct App {
     thumbs: Arc<Mutex<Option<Screen>>>,
     /// The last thing written, so "Show" can only open what this app made.
     last: Mutex<Option<PathBuf>>,
+    /// The production's format file (eggz-conform.json beside the open edit), for shot numbering.
+    format: Mutex<Option<vcm_core::format::Format>>,
+    /// The same, as the window shows it.
+    format_file: Mutex<Option<vcm_core::format::FormatView>>,
+}
+
+/// The format file found beside the open edit, if any.
+#[tauri::command]
+fn format_file(state: State<App>) -> Option<vcm_core::format::FormatView> {
+    state.format_file.lock().unwrap().clone()
 }
 
 /// Run on a worker thread with the open job, so the window never freezes.
@@ -60,9 +70,17 @@ async fn change(app: AppHandle, f: impl FnOnce(&mut Option<Job>, &dyn Fn(i64, i6
 
 #[tauri::command]
 async fn open(app: AppHandle, paths: Vec<PathBuf>) -> Result<View> {
+    // The production's settings travel with the edit: a broken or newer file stops the open with a sentence.
+    let found = match paths.first() {
+        Some(p) => vcm_core::format::beside(p)?,
+        None => None,
+    };
+    *app.state::<App>().format.lock().unwrap() = found.as_ref().map(|(_, f)| f.clone());
+    *app.state::<App>().format_file.lock().unwrap() = found.as_ref().map(|(p, f)| f.view(p));
+    let asked = found.as_ref().map(|(_, f)| f.read_options()).unwrap_or_default();
     change(app, move |job, _| {
         let app = job.as_ref().map(Job::app).unwrap_or_default();
-        let mut new = Job::open(&paths, ReadOptions::default())?;
+        let mut new = Job::open(&paths, asked)?;
         new.set_app(app);
         *job = Some(new);
         Ok(())
@@ -240,11 +258,21 @@ async fn build(app: AppHandle, target: vcm_core::App, seqs: Vec<usize>, out: Opt
     Ok(w)
 }
 
+/// Step and digits of the shot numbers: the format file's, else 10 and 4.
+fn numbering(app: &AppHandle) -> (i64, usize) {
+    let d = PrepOptions::default();
+    match app.state::<App>().format.lock().unwrap().as_ref() {
+        Some(f) => (f.step.unwrap_or(d.step), f.pad.unwrap_or(d.pad)),
+        None => (d.step, d.pad),
+    }
+}
+
 #[tauri::command]
 async fn build_prep(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, prefix: String, handles: i64) -> Result<Written> {
+    let (step, pad) = numbering(&app);
     let w = work(app.clone(), move |job, tick| {
         let j = opened(job)?;
-        j.write_prep(&out.unwrap_or_else(|| j.default_root()), &seqs, &PrepOptions { prefix, handles: handles.max(0), ..PrepOptions::default() }, tick)
+        j.write_prep(&out.unwrap_or_else(|| j.default_root()), &seqs, &PrepOptions { prefix, handles: handles.max(0), step, pad }, tick)
     })
     .await?;
     remember(&app, &w.file);
@@ -254,9 +282,10 @@ async fn build_prep(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, pref
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn build_movies(app: AppHandle, seqs: Vec<usize>, out: Option<PathBuf>, prefix: String, handles: i64, stringout: bool, shots: bool, h264: bool, prores: bool) -> Result<Written> {
+    let (step, pad) = numbering(&app);
     let w = work(app.clone(), move |job, tick| {
         let j = opened(job)?;
-        j.write_exports(&out.unwrap_or_else(|| j.default_root()), &seqs, &vcm_core::export::Options { stringout, shots, h264, prores, handles: handles.max(0), prefix, step: 10, pad: 4 }, tick)
+        j.write_exports(&out.unwrap_or_else(|| j.default_root()), &seqs, &vcm_core::export::Options { stringout, shots, h264, prores, handles: handles.max(0), prefix, step, pad }, tick)
     })
     .await?;
     remember(&app, &w.file);
@@ -313,7 +342,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_space, set_look, set_ocio, set_known, set_app, build, build_prep, build_movies, stop, show_last, pick, first, is_folder])
+        .invoke_handler(tauri::generate_handler![format_file, view, picture, thumb, widen, open, set_sequence, set_media, set_reference, set_shots, remap, set_space, set_look, set_ocio, set_known, set_app, build, build_prep, build_movies, stop, show_last, pick, first, is_folder])
         .run(tauri::generate_context!());
     if let Err(e) = run {
         eprintln!("the window could not start: {e}");
