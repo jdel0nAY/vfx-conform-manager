@@ -3,7 +3,7 @@
 use crate::Result;
 use crate::compare::value;
 use crate::develop::{Develop, Looks};
-use crate::media::{Frames, matrix};
+use crate::media::{Frames, matrix, picture};
 use crate::model::*;
 use crate::refcheck::Bars;
 use craft_timeline::{FrameRate, Tick};
@@ -77,6 +77,8 @@ struct Reader {
     frames: Frames,
     at: i64,
     buf: Vec<u8>,
+    /// The picture it was last needed for.
+    used: u64,
 }
 
 /// Keeps a few files open, so playing and stepping forward do not search again.
@@ -89,11 +91,14 @@ pub struct Screen {
     /// How each file is shown.
     pub looks: Arc<Looks>,
     readers: Vec<Reader>,
+    pictures: u64,
+    /// Files that are there and could not be read, tried once.
+    failed: std::collections::BTreeSet<String>,
 }
 
 impl Screen {
     pub fn new(edit: Arc<Edit>, seq: usize, movie: Option<Movie>) -> Screen {
-        Screen { before: edit.clone(), edit, seq, movie, looks: Arc::default(), readers: Vec::new() }
+        Screen { before: edit.clone(), edit, seq, movie, looks: Arc::default(), readers: Vec::new(), pictures: 0, failed: Default::default() }
     }
     /// The edit at sequence frame `f`, at most `width` pixels wide.
     pub fn edit(&mut self, f: i64, width: u32) -> Result<Image> {
@@ -105,9 +110,15 @@ impl Screen {
     }
     /// The edit at full size and 16 bits, for writing out.
     pub fn full(&mut self, f: i64) -> Result<Picture<u16>> {
-        self.flat(self.edit.clone(), f, u32::MAX)
+        let picture = self.flat(self.edit.clone(), f, u32::MAX);
+        // Better no movie than one with a layer silently gone.
+        match self.failed.first() {
+            Some(file) => Err(format!("cannot read the picture in {file}")),
+            None => picture,
+        }
     }
     fn flat<T: Depth>(&mut self, edit: Arc<Edit>, f: i64, width: u32) -> Result<Picture<T>> {
+        self.pictures += 1;
         let s = edit.sequences.get(self.seq).ok_or("no such sequence")?;
         let mut image: Picture<T> = self.compose(&edit, self.seq, f, (width as f64 / s.width as f64).min(1.0), 0);
         // What no layer covers is black.
@@ -211,17 +222,25 @@ impl Screen {
         const AHEAD: i64 = 24;
         const OPEN: usize = 6;
         let key = format!("{path}|{filter}");
-        let found = self.readers.iter().position(|r| r.key == key && r.at <= want && want - r.at <= AHEAD);
+        let found = self.readers.iter().enumerate().filter(|(_, r)| r.key == key && r.at <= want && want - r.at <= AHEAD).max_by_key(|(_, r)| r.at).map(|(i, _)| i);
+        // The picture asked for, by its own name when it has one.
+        let file = if sequence { picture(path, want).unwrap_or_else(|| path.into()) } else { path.into() };
         let mut r = match found {
             Some(i) => self.readers.remove(i),
             None => {
-                self.readers.retain(|r| r.key != key);
+                if self.failed.contains(&file) {
+                    return None;
+                }
                 let mut frames = Frames::open(path, sequence, rate, want, filter, develop.map_or(T::PIX, |d| &d.pix), develop.map_or((w * h * 4) as usize * std::mem::size_of::<T>(), |d| d.bytes)).ok()?;
                 let mut buf = Vec::new();
                 if !frames.next(&mut buf) {
+                    // Past the end of a movie there is nothing to read; a picture that is there should come.
+                    if frames.unread.is_some() || crate::media::is_image(&file) && std::path::Path::new(&file).exists() {
+                        self.failed.insert(file);
+                    }
                     return None;
                 }
-                Reader { key, frames, at: want, buf }
+                Reader { key, frames, at: want, buf, used: 0 }
             }
         };
         let mut next = Vec::new();
@@ -232,9 +251,17 @@ impl Screen {
             }
             r.at += 1;
         }
+        self.failed.extend(r.frames.unread.clone());
         let image = Picture { width: w, height: h, rgba: develop.map_or_else(|| T::read(&r.buf), |d| T::develop(d, &r.buf)) };
+        r.used = self.pictures;
         self.readers.insert(0, r);
-        self.readers.truncate(OPEN);
+        // Every layer of the picture before keeps its file open, however many there are.
+        let now = self.pictures;
+        let mut kept = 0;
+        self.readers.retain(|r| {
+            kept += 1;
+            kept <= OPEN || r.used + 1 >= now
+        });
         Some(image)
     }
 }

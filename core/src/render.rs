@@ -197,27 +197,33 @@ impl Player {
             while (p.kept.len() as i64) <= last - p.first && r.next(&mut buf) {
                 p.kept.push(buf.clone());
             }
+            if let Some(file) = &r.frames.unread {
+                return Err(format!("cannot read the picture in {file}"));
+            }
         } else {
             p.frames = Some(r);
         }
         Ok(p)
     }
-    fn show(&mut self, want: i64) -> &[u8] {
+    fn show(&mut self, want: i64) -> Result<&[u8]> {
         if !self.kept.is_empty() {
             let i = (want - self.first).clamp(0, self.kept.len() as i64 - 1) as usize;
-            return &self.kept[i];
+            return Ok(&self.kept[i]);
         }
         let mut next = Vec::new();
         while self.at < want {
             // Past the end of the file the last picture stays.
             if !self.frames.as_mut().is_some_and(|r| r.next(&mut next)) {
+                if let Some(file) = self.frames.as_ref().and_then(|r| r.frames.unread.as_ref()) {
+                    return Err(format!("cannot read the picture in {file}"));
+                }
                 self.frames = None;
                 break;
             }
             std::mem::swap(&mut self.buf, &mut next);
             self.at += 1;
         }
-        &self.buf
+        Ok(&self.buf)
     }
 }
 
@@ -256,7 +262,7 @@ fn feed_footage(edit: &Edit, s: &Sequence, w: u32, h: u32, total: i64, looks: &L
             let rate = m.link.as_ref().and_then(|l| l.probe.rate).or(m.rate).unwrap_or(s.rate);
             let want = if m.still { 0 } else { rate.frame_at(c.source_at(f, s.rate).unwrap_or(Tick::ZERO)) };
             let Some(player) = open.get_mut(&i) else { continue };
-            let top = player.show(want);
+            let top = player.show(want)?;
             if mix >= 1.0 {
                 image.copy_from_slice(top);
             } else {

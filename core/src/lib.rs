@@ -8,6 +8,7 @@ pub mod compare;
 pub mod export;
 pub mod format;
 pub mod develop;
+pub mod exr;
 pub mod job;
 pub mod link;
 pub mod media;

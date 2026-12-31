@@ -116,6 +116,7 @@ pub fn link(edit: &mut Edit, place: &Path, probe: &dyn Fn(&str) -> Result<Probe>
     let root = if place.is_file() { place.parent().unwrap_or(place) } else { place };
     let files = scan(root)?;
     let mut report = LinkReport::default();
+    let mut layers: std::collections::BTreeMap<String, usize> = Default::default();
     'media: for i in 0..edit.media.len() {
         if !edit.media[i].is_file() || !used(edit, i) {
             continue;
@@ -192,11 +193,15 @@ pub fn link(edit: &mut Edit, place: &Path, probe: &dyn Fn(&str) -> Result<Probe>
                 place_source(edit, i, &p, &label, shift, &mut report.notes);
                 report.notes.extend(holes(edit, i, f, &p, &label));
                 report.linked.push((label, f.path.clone()));
+                if !p.layer.is_empty() {
+                    *layers.entry(p.layer.clone()).or_default() += 1;
+                }
                 edit.media[i].link = Some(Linked { path: f.path.clone(), sequence: f.sequence, probe: p });
             }
             _ => report.ambiguous.push((label, fits.iter().map(|(f, _)| f.path.clone()).collect())),
         }
     }
+    report.notes.extend(layers.iter().map(|(layer, n)| format!("{n} EXR file(s) with layers: movies and the viewer show {layer}, check that the other app shows the same one")));
     Ok(report)
 }
 

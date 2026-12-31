@@ -229,6 +229,8 @@ pub struct Probe {
     pub no_matrix: bool,
     /// The matrix it names, as ffmpeg calls it; empty when it names none.
     pub matrix: String,
+    /// The layer shown, of a picture file with several.
+    pub layer: String,
     /// Pixel format, as ffmpeg calls it.
     pub pix: String,
     pub color: ColorTags,

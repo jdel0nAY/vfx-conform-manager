@@ -23,7 +23,7 @@ A file with several sequences, or several files dropped together (one list per r
 
 - Drop their folder once the footage is in. Files are found by shot name (`SH010` is `job_SH_010_comp_v003.exr`), then by the name of the original (`A001C003_graded.mov`). The newest version is used, and a later folder goes over an earlier one.
 - The right frames come from the timecode, the length of the whole original, or the length of the shot. If only equal handles explain the length, the shot is marked to check.
-- **Remap** lists the shots of the edit on one side and the new files on the other. Pick as many files as shots and press Replace, change a version, or go back to the original. Several files that fit one shot are shown, never guessed. Footage with the same name in several folders is linked when one of them sits where the edit says.
+- **Remap** lists the shots of the edit on one side and the new files on the other. Pick as many files as shots and press Replace, change a version, or go back to the original. Several files that fit one shot are shown, never guessed. Footage with the same name in several folders is linked when one of them sits where the edit says. A numbered sequence may have pictures missing: they come as black, and the check names the ones a shot uses. EXR files with several parts or named layers, as Blender writes them, show the finished comp or the beauty, and the check says which.
 - **Original** in the viewer shows the old picture; Split and Difference compare with it.
 
 **Color** says what space every file is in, and shows the edit and writes the reference movies through one view:

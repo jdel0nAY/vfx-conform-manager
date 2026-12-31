@@ -55,6 +55,11 @@ pub fn matrix(p: &Probe) -> String {
 }
 
 pub fn probe(path: &str) -> Result<Probe> {
+    if let Some(e) = crate::exr::picture(path) {
+        let (pix, rate) = (if e.alpha { "gbrapf32le" } else { "gbrpf32le" }, Some(FrameRate::new(25, 1)));
+        let color = color_tags(path, &serde_json::Value::Null, &serde_json::Value::Null);
+        return Ok(Probe { width: e.width, height: e.height, alpha: e.alpha, layer: e.layer, pix: pix.into(), rate, frames: Some(1), color, ..Default::default() });
+    }
     let out = tool("ffprobe")
         .args(["-v", "error", "-show_streams", "-show_format", "-of", "json"])
         .arg(path)
@@ -69,6 +74,9 @@ pub fn probe(path: &str) -> Result<Probe> {
     let Some(s) = streams.iter().find(|s| s["codec_type"] == "video") else { return Ok(p) };
     p.width = s["width"].as_u64().unwrap_or(0) as u32;
     p.height = s["height"].as_u64().unwrap_or(0) as u32;
+    if p.width == 0 || p.height == 0 {
+        return Err(format!("cannot read the picture in {path}"));
+    }
     // ffmpeg turns phone clips the right way up before anything else.
     if s["side_data_list"].as_array().into_iter().flatten().filter_map(|d| d["rotation"].as_f64()).any(|r| r.abs() % 180.0 == 90.0) {
         (p.width, p.height) = (p.height, p.width);
@@ -157,6 +165,8 @@ pub struct Frames {
     /// What comes after the input.
     tail: Vec<String>,
     numbers: Option<Numbers>,
+    /// A picture that is there and could not be read, where [`Frames::next`] stopped.
+    pub unread: Option<String>,
 }
 
 /// The numbered pictures of a sequence, from the next one to read.
@@ -195,20 +205,41 @@ impl Frames {
                 empty[size * 2 / 3..].fill(128);
             }
         }
-        let mut f = Frames { child: None, size, rate, tail, numbers: None };
+        let mut f = Frames { child: None, size, rate, tail, numbers: None, unread: None };
         if empty.is_empty() {
             // Half a frame early: the wanted frame is the first one at or after this time.
             let seek = if first > 0 { vec!["-ss".into(), format!("{:.6}", (first as f64 - 0.5) / rate.as_f64())] } else { vec![] };
-            f.start(seek.into_iter().chain(input_args(path, sequence, rate)).collect())?;
+            if crate::exr::picture(path).is_some() {
+                f.send(vec![path.into()].into_iter())?;
+            } else {
+                f.start(seek.into_iter().chain(input_args(path, sequence, rate)).collect(), Stdio::null())?;
+            }
         } else {
             f.numbers = Some(Numbers { first: path.into(), at: first.max(0), last: None, empty });
         }
         Ok(f)
     }
-    fn start(&mut self, input: Vec<String>) -> Result<()> {
+    /// Pictures ffmpeg cannot open are packed again on the way to it.
+    fn send(&mut self, files: impl Iterator<Item = String> + Send + 'static) -> Result<()> {
+        self.start(crate::exr::INPUT.map(String::from).to_vec(), Stdio::piped())?;
+        let rate = (self.rate.num as u32, self.rate.den as u32);
+        if let Some(to) = self.child.as_mut().and_then(|c| c.stdin.take()) {
+            std::thread::spawn(move || crate::exr::send(to, files, rate));
+        }
+        Ok(())
+    }
+    /// From picture `n` of a sequence to the next missing one.
+    fn start_at(&mut self, first: &str, n: i64, file: &str) -> Result<()> {
+        if crate::exr::picture(file).is_none() {
+            return self.start(input_args(file, true, self.rate), Stdio::null());
+        }
+        let first = first.to_string();
+        self.send((n..).map_while(move |n| picture(&first, n)).take_while(|p| std::path::Path::new(p).exists()))
+    }
+    fn start(&mut self, input: Vec<String>, from: Stdio) -> Result<()> {
         self.stop();
         let mut c = tool("ffmpeg");
-        c.args(["-v", "error", "-nostdin"]).args(input).args(&self.tail);
+        c.args(["-v", "error", "-nostdin"]).args(input).args(&self.tail).stdin(from);
         self.child = Some(c.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("ffmpeg could not be started ({e})"))?);
         Ok(())
     }
@@ -233,10 +264,12 @@ impl Frames {
     fn numbered_next(&mut self, n: &mut Numbers, buf: &mut [u8]) -> bool {
         let Some(file) = picture(&n.first, n.at) else { return false };
         if std::path::Path::new(&file).exists() {
-            if self.read(buf) || (self.start(input_args(&file, true, self.rate)).is_ok() && self.read(buf)) {
+            if self.read(buf) || (self.start_at(&n.first, n.at, &file).is_ok() && self.read(buf)) {
                 n.at += 1;
                 return true;
             }
+            self.unread = Some(file);
+            return false;
         }
         self.stop();
         if n.last.is_none() {
