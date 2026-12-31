@@ -426,3 +426,30 @@ fn fast_action_on_the_cut_does_not_hide_a_cut_that_is_one_frame_off() {
     let flash = (0..40).map(|f| if f < 20 { picture(0, 8) } else if f < 21 { picture(1, 8) } else { picture(2, 1) }).collect();
     assert_eq!(compare(flash), (refcheck::CutState::Ok, vec![21]));
 }
+
+/// Pictures in a numbered sequence are found by their number, whichever one a shot starts on.
+#[test]
+fn an_image_sequence_starts_on_the_picture_asked_for() {
+    let dir = std::env::temp_dir().join(format!("vcm-numbers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in 0..24u8 {
+        // An uncompressed grey TGA, 8 x 8, whose shade is its place in the sequence.
+        let mut tga = vec![0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8, 0, 8, 0];
+        tga.extend([n * 10; 64]);
+        std::fs::write(dir.join(format!("p.{}.tga", 1001 + n as u32)), tga).unwrap();
+    }
+    let first = dir.join("p.1001.tga").to_string_lossy().into_owned();
+    let mut got = Vec::new();
+    for rate in [FrameRate::FPS_24, FrameRate::FPS_23_976, FrameRate::FPS_25] {
+        for from in 0..23i64 {
+            let mut buf = Vec::new();
+            let mut frames = media::Frames::open(&first, true, rate, from, "format=gray", "gray", 64).unwrap();
+            for next in 0..2 {
+                assert!(frames.next(&mut buf));
+                got.push(buf[0] as i64 - (from + next) * 10);
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(got.iter().all(|d| *d == 0), "{got:?}");
+}

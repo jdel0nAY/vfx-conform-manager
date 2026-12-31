@@ -160,11 +160,14 @@ impl Frames {
     pub fn open(path: &str, sequence: bool, rate: FrameRate, first: i64, filter: &str, pix: &str, size: usize) -> Result<Frames> {
         let mut c = tool("ffmpeg");
         c.args(["-v", "error", "-nostdin"]);
-        if first > 0 {
+        // Pictures are opened by number: ffmpeg's own seek in a sequence can land one early.
+        let numbers = numbered(path).filter(|_| sequence);
+        let by_number = numbers.and_then(|(h, d, t)| Some(format!("{h}{:0w$}{t}", d.parse::<i64>().ok()? + first.max(0), w = d.len())));
+        if first > 0 && by_number.is_none() {
             // Half a frame early: the wanted frame is the first one at or after this time.
             c.args(["-ss", &format!("{:.6}", (first as f64 - 0.5) / rate.as_f64())]);
         }
-        c.args(input_args(path, sequence, rate));
+        c.args(input_args(by_number.as_deref().unwrap_or(path), sequence, rate));
         c.args(["-an", "-sn", "-dn", "-fps_mode", "passthrough", "-vf", filter, "-pix_fmt", pix, "-f", "rawvideo", "-"]);
         let child = c.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("ffmpeg could not be started ({e})"))?;
         Ok(Frames { child, size })
