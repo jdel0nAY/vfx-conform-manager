@@ -9,7 +9,7 @@ Any edit in, checked and relinked, then built in After Effects, handed to Premie
 - **Tested in the real After Effects 26.5:** every frame right in every test edit, and 159 of 160 test colors ([how, and what the last one is](VERIFY.md)).
 - **Tested in the real Premiere 26.0, Resolve 19.1 and After Effects 26.5, one after the other:** the same cut list and 448 of 448 frames right in each, with one made-up edit ([what is in it, and what was left out](VERIFY.md)).
 - **Not yet:** a real job, updating the other apps when one saves, EXR pulls.
-- **Download for Windows:** [version 0.2.0](https://github.com/jdel0nAY/vfx-conform-manager/releases). If you have 0.1.0, replace it: it shows the wrong part of a sped-up, slowed or backwards shot that comes from an XML.
+- **Download for Windows:** [version 0.2.1](https://github.com/jdel0nAY/vfx-conform-manager/releases). If you have an older one, replace it: 0.2.0 shows layered EXR files as offline and can be one frame early on image sequences in the viewer and in movies, and 0.1.0 shows the wrong part of a sped-up, slowed or backwards shot that comes from an XML.
 
 Drop an edit on the window, then a footage folder and the editor's reference movie if you have them. If the edit does not say its size or frame rate, set them at the top. **Timeline** switches between the wide window and a small panel. The wide one has a picture viewer (edit, reference, split or difference), thumbnails on every clip and the movie's own cuts underneath. Space plays, arrows step a frame or jump to the next cut.
 

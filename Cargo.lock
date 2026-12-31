@@ -3965,14 +3965,14 @@ dependencies = [
 
 [[package]]
 name = "vcm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "vcm-core",
 ]
 
 [[package]]
 name = "vcm-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3985,7 +3985,7 @@ dependencies = [
 
 [[package]]
 name = "vcm-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "craft-aaf",
