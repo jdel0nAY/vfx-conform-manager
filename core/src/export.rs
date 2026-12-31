@@ -153,7 +153,10 @@ pub fn range(edit: &Edit, s: &Sequence, c: &Clip, handles: i64) -> Option<Range>
     if a < 0 || b >= end {
         return None;
     }
-    let (head, tail) = (a.min(handles), (end - 1 - b).min(handles));
+    // Handles stop at a picture that is missing from a sequence.
+    let there = |n: i64| !l.sequence || crate::media::picture(&l.path, n).is_none_or(|p| Path::new(&p).exists());
+    let head = (1..=a.min(handles)).take_while(|n| there(a - n)).count() as i64;
+    let tail = (1..=(end - 1 - b).min(handles)).take_while(|n| there(b + n)).count() as i64;
     Some(Range { first: a - head, frames: b - a + 1 + head + tail, head, tail })
 }
 

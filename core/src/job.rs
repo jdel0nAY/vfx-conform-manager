@@ -612,7 +612,11 @@ impl Job {
         }
         if self.media.is_some() || !self.renders.is_empty() {
             let bad: Vec<_> = facts.pictures.iter().filter(|x| x.1 < ALIKE).collect();
-            let _ = writeln!(t, "  picture: {} of {} linked shots look like the movie", facts.pictures.len() - bad.len(), facts.pictures.len());
+            let _ = if facts.pictures.is_empty() {
+                writeln!(t, "  picture: not compared, no linked shot is without a layer over it")
+            } else {
+                writeln!(t, "  picture: {} of {} linked shots look like the movie", facts.pictures.len() - bad.len(), facts.pictures.len())
+            };
             bad.iter().for_each(|(c, v)| { let _ = writeln!(t, "  DIFFERENT {} {} (likeness {v:.2})", s.tc(c.cut), c.name); });
         }
         t

@@ -140,7 +140,7 @@ pub fn link(edit: &mut Edit, place: &Path, probe: &dyn Fn(&str) -> Result<Probe>
                             exact = Some(Found { path: p.clone(), name: file_name(p).to_lowercase(), sequence: false, files: Vec::new() });
                             break;
                         }
-                        Some(p) if !pattern && !enough => {
+                        Some(p) if !pattern && !enough && !edit.media[i].sequence => {
                             report.ambiguous.push((label.clone(), vec![format!("{p} (one still)"), format!("{} (the sequence it is part of)", f.path)]));
                             continue 'media;
                         }
@@ -151,7 +151,8 @@ pub fn link(edit: &mut Edit, place: &Path, probe: &dyn Fn(&str) -> Result<Probe>
             match probe(&f.path) {
                 Ok(mut p) => {
                     if f.sequence {
-                        p.frames = sequence_length(&f.path);
+                        // To the last number: pictures nobody rendered keep their place.
+                        p.frames = places(&f.files).last().map(|n| n + 1);
                         p.rate = edit.media[i].rate.or(Some(edit.sequences[0].rate));
                         // A list with only timecodes may count by file number.
                         if edit.sequences.iter().flat_map(|s| s.clips()).any(|(_, c)| c.media == i && c.src_in.is_none()) {
@@ -189,6 +190,7 @@ pub fn link(edit: &mut Edit, place: &Path, probe: &dyn Fn(&str) -> Result<Probe>
             1 => {
                 let (f, p) = fits.remove(0);
                 place_source(edit, i, &p, &label, shift, &mut report.notes);
+                report.notes.extend(holes(edit, i, f, &p, &label));
                 report.linked.push((label, f.path.clone()));
                 edit.media[i].link = Some(Linked { path: f.path.clone(), sequence: f.sequence, probe: p });
             }
@@ -214,18 +216,43 @@ fn frames_used(edit: &Edit, media: usize) -> i64 {
     edit.sequences.iter().flat_map(|s| s.clips().map(move |(_, c)| (s, c))).filter(|(_, c)| c.media == media).map(|(s, c)| of(s, c)).max().unwrap_or(0)
 }
 
-fn used(edit: &Edit, media: usize) -> bool {
-    edit.sequences.iter().flat_map(|s| s.clips()).any(|(_, c)| c.media == media)
+/// Where each file of a sequence stands, counted from the first.
+fn places(files: &[String]) -> Vec<i64> {
+    let number = |p: &String| numbered(p).and_then(|x| x.1.parse::<i64>().ok());
+    let first = files.first().and_then(number).unwrap_or(0);
+    files.iter().filter_map(number).map(|n| n - first).collect()
 }
 
-fn sequence_length(first: &str) -> Option<i64> {
-    let (head, digits, tail) = numbered(first)?;
-    let start: i64 = digits.parse().ok()?;
-    let mut n = 0;
-    while Path::new(&format!("{head}{:0w$}{tail}", start + n, w = digits.len())).exists() {
-        n += 1;
+/// Shots that use pictures missing inside a sequence, such as frames nobody rendered.
+fn holes(edit: &Edit, media: usize, f: &Found, p: &Probe, label: &str) -> Option<String> {
+    let (rate, there) = (p.rate?, places(&f.files));
+    let last = *there.last().filter(|n| f.sequence && **n >= there.len() as i64)?;
+    let mut gone = std::collections::BTreeSet::new();
+    let mut shots = 0;
+    for s in &edit.sequences {
+        for (_, c) in s.clips().filter(|(_, c)| c.media == media) {
+            let Some(from) = c.src_in else { continue };
+            let a = rate.frame_at(from).max(0);
+            let b = rate.frame_at(Tick((from + c.span(s.rate)).0 - 1)).clamp(a, last);
+            let missing: Vec<i64> = (a..=b).filter(|n| there.binary_search(n).is_err()).collect();
+            shots += usize::from(!missing.is_empty());
+            gone.extend(missing);
+        }
     }
-    Some(n)
+    let first = numbered(&f.path)?.1.parse::<i64>().ok()?;
+    let mut runs: Vec<(i64, i64)> = Vec::new();
+    for n in gone.iter().map(|n| n + first) {
+        match runs.last_mut() {
+            Some(r) if r.1 + 1 == n => r.1 = n,
+            _ => runs.push((n, n)),
+        }
+    }
+    let list: Vec<String> = runs.iter().take(8).map(|(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") }).collect();
+    (shots > 0).then(|| format!("{label}: {shots} shot(s) use {} picture(s) missing from this sequence, black in movies: {}{}", gone.len(), list.join(" "), if runs.len() > 8 { " ..." } else { "" }))
+}
+
+fn used(edit: &Edit, media: usize) -> bool {
+    edit.sequences.iter().flat_map(|s| s.clips()).any(|(_, c)| c.media == media)
 }
 
 /// Whether the file's timecode covers every range the edit uses from it.

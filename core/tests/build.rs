@@ -453,3 +453,48 @@ fn an_image_sequence_starts_on_the_picture_asked_for() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(got.iter().all(|d| *d == 0), "{got:?}");
 }
+
+/// Renders often exist only for the frames an edit uses. The numbers still say where each picture belongs.
+#[test]
+fn pictures_missing_from_a_sequence_keep_their_place() {
+    let dir = std::env::temp_dir().join(format!("vcm-holes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // 1000 to 1009, then 1020 to 1029.
+    for n in (0..10u8).chain(20..30) {
+        let mut tga = vec![0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8, 0, 8, 0];
+        tga.extend([n * 8; 64]);
+        std::fs::write(dir.join(format!("p.{}.tga", 1000 + n as u32)), tga).unwrap();
+    }
+    let mut m = media("p.1000.tga", false);
+    (m.start_tc, m.sequence) = (None, true);
+    let mut e = edit(vec![seq("S", vec![vec![clip(0, 0, 4, 22), clip(0, 4, 10, 7), clip(0, 10, 14, 26)]])], vec![m]);
+    let r = link::link(&mut e, &dir, &|_| Ok(Probe { width: 8, height: 8, ..Default::default() })).unwrap();
+    let l = e.media[0].link.clone().unwrap();
+    let read = |from: i64, n: usize| {
+        let mut f = media::Frames::open(&l.path, true, FrameRate::FPS_24, from, "format=gray", "gray", 64).unwrap();
+        let mut buf = Vec::new();
+        (0..n).map(|_| f.next(&mut buf).then(|| buf[0] as i64 / 8)).collect::<Vec<_>>()
+    };
+    let (after, over, end) = (read(22, 2), read(8, 14), read(28, 3));
+    let handles: Vec<_> = e.sequences[0].clips().map(|(_, c)| export::range(&e, &e.sequences[0], c, 8).map(|r| (r.first, r.head, r.tail))).collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!((r.ambiguous.len(), l.probe.frames), (0, Some(30)));
+    assert_eq!(r.notes, ["p.1000.tga: 1 shot(s) use 3 picture(s) missing from this sequence, black in movies: 1010-1012"]);
+    assert_eq!(after, [Some(22), Some(23)]);
+    assert_eq!(over, [8, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 21].map(Some));
+    assert_eq!(end, [Some(28), Some(29), None]);
+    assert_eq!(handles, [Some((20, 2, 4)), Some((0, 7, 0)), Some((20, 6, 0))]);
+}
+
+/// CG renders have transparency and still fill the picture: their cuts are checked where the movie shows them.
+#[test]
+fn cuts_between_renders_with_transparency_are_checked() {
+    let files = vec![linked("a", 64, 36, true), linked("b", 64, 36, true), linked("c", 64, 36, true), linked("logo", 64, 36, true)];
+    let e = edit(vec![seq("s", vec![vec![clip(0, 0, 20, 0), clip(1, 20, 40, 0), clip(2, 40, 60, 0)], vec![clip(3, 50, 55, 0)]])], files);
+    let picture = |n: u32| -> Vec<u8> { (0..64 * 36u32).map(|i| ((i * (n * 37 + 11) + n * 91) % 251) as u8).collect() };
+    // The second cut comes one frame early; the small logo changes nothing much.
+    let movie: Vec<Vec<u8>> = (0..60).map(|f| picture(if f < 20 { 0 } else if f < 39 { 1 } else { 2 })).collect();
+    let r = refcheck::compare(&e, &e.sequences[0], &movie, None);
+    assert_eq!(r.cuts.iter().map(|c| (c.frame, c.state.clone())).collect::<Vec<_>>(), [(20, refcheck::CutState::Ok), (40, refcheck::CutState::Off(-1))]);
+    assert!(r.extra.is_empty() && r.layers.is_empty());
+}

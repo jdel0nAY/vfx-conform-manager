@@ -189,12 +189,14 @@ pub struct Media {
     pub duration: Option<Tick>,
     pub size: Option<(u32, u32)>,
     pub still: bool,
+    /// The edit itself says that this is a numbered sequence, not one still out of it.
+    pub sequence: bool,
     pub link: Option<Linked>,
 }
 
 impl Media {
     pub fn new(kind: MediaKind, name: &str) -> Media {
-        Media { kind, name: name.into(), path: None, reel: None, start_tc: None, rate: None, duration: None, size: None, still: false, link: None }
+        Media { kind, name: name.into(), path: None, reel: None, start_tc: None, rate: None, duration: None, size: None, still: false, sequence: false, link: None }
     }
     pub fn is_file(&self) -> bool {
         self.kind == MediaKind::File

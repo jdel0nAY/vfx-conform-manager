@@ -87,15 +87,20 @@ fn changes_at(frames: &[Vec<u8>], f: i64) -> bool {
 }
 
 /// Whether the shots below still show. An offline file is taken as solid, or no cut could be checked offline.
-fn see_through(edit: &Edit, c: &Clip) -> bool {
+/// `alpha`: whether a file with transparency counts, for a CG render can fill the picture and have it.
+fn see_through(edit: &Edit, c: &Clip, alpha: bool) -> bool {
     let m = &edit.media[c.media];
     let cuts_out = |e: &String| ["matte", "mask", "key", "extract", "choker"].iter().any(|w| e.to_lowercase().contains(w));
-    matches!(m.kind, MediaKind::Generator(_)) || m.link.as_ref().is_some_and(|l| l.probe.alpha) || c.motion.blend.is_some() || c.motion.opacity.is_some() || c.effects.iter().any(cuts_out)
+    matches!(m.kind, MediaKind::Generator(_)) || (alpha && m.link.as_ref().is_some_and(|l| l.probe.alpha)) || c.motion.blend.is_some() || c.motion.opacity.is_some() || c.effects.iter().any(cuts_out)
 }
 
 /// The hard cuts of a sequence: where the topmost solid picture changes shot.
 pub fn edit_cuts(edit: &Edit, seq: &Sequence) -> Vec<(i64, String)> {
-    let top = |f: i64| seq.tracks.iter().enumerate().rev().filter(|(_, t)| t.enabled).find_map(|(ti, t)| t.clips.iter().position(|c| c.enabled && c.rec_in <= f && f < c.rec_out && !see_through(edit, c)).map(|ci| (ti, ci)));
+    cuts_with(edit, seq, true)
+}
+
+fn cuts_with(edit: &Edit, seq: &Sequence, alpha: bool) -> Vec<(i64, String)> {
+    let top = |f: i64| seq.tracks.iter().enumerate().rev().filter(|(_, t)| t.enabled).find_map(|(ti, t)| t.clips.iter().position(|c| c.enabled && c.rec_in <= f && f < c.rec_out && !see_through(edit, c, alpha)).map(|ci| (ti, ci)));
     let mut points: Vec<i64> = seq.clips().flat_map(|(_, c)| [c.rec_in, c.rec_out]).filter(|f| *f > 0 && *f < seq.duration()).collect();
     points.sort();
     points.dedup();
@@ -113,7 +118,12 @@ pub fn edit_cuts(edit: &Edit, seq: &Sequence) -> Vec<(i64, String)> {
 /// Line the movie up with the edit and compare every cut. `hint` is the offset the timecodes give.
 pub fn compare(edit: &Edit, seq: &Sequence, frames: &[Vec<u8>], hint: Option<i64>) -> RefReport {
     let movie = find_cuts(frames);
-    let cuts = edit_cuts(edit, seq);
+    let mut cuts = edit_cuts(edit, seq);
+    // A layer with transparency may fill the picture or not: its cuts count only where the movie shows them.
+    let maybe: Vec<_> = cuts_with(edit, seq, false).into_iter().filter(|c| !cuts.iter().any(|s| s.0 == c.0)).collect();
+    let unsure = |f: i64| maybe.iter().any(|c| c.0 == f);
+    cuts.extend(maybe.iter().cloned());
+    cuts.sort_by_key(|c| c.0);
     // An adjustment layer comes through switched off, but it did change the picture.
     let edge = |f: i64| seq.tracks.iter().flat_map(|t| t.clips.iter().map(move |c| (t.enabled && c.enabled, c))).any(|(on, c)| (on || matches!(edit.media[c.media].kind, MediaKind::Generator(_))) && (c.rec_in == f || c.rec_out == f));
     let mut present = vec![false; frames.len() + 1];
@@ -152,7 +162,7 @@ pub fn compare(edit: &Edit, seq: &Sequence, frames: &[Vec<u8>], hint: Option<i64
             let state = if at(*f) {
                 CutState::Ok
             } else {
-                let near = movie.iter().map(|m| m - offset).filter(|m| (m - f).abs() <= 12 && !taken.contains(m) && !edge(*m)).min_by_key(|m| (m - f).abs());
+                let near = movie.iter().map(|m| m - offset).filter(|m| (m - f).abs() <= if unsure(*f) { 2 } else { 12 } && !taken.contains(m) && !edge(*m)).min_by_key(|m| (m - f).abs());
                 match near {
                     Some(m) => {
                         taken.push(m);
@@ -163,6 +173,7 @@ pub fn compare(edit: &Edit, seq: &Sequence, frames: &[Vec<u8>], hint: Option<i64
             };
             CutCheck { frame: *f, shot: shot.clone(), state }
         })
+        .filter(|c| c.state != CutState::NotSeen || !unsure(c.frame))
         .collect();
     let (layers, extra) = movie.iter().map(|m| m - offset).filter(|f| *f > 0 && *f < seq.duration() && !taken.contains(f)).partition(|f| edge(*f));
     RefReport { offset, movie_frames: frames.len() as i64, cuts: checks, layers, extra }

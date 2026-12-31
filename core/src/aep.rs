@@ -28,7 +28,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Edit> {
         let solo = comp.layers.iter().any(|l| l.head.is_solo());
         let mut placed: Vec<(usize, Clip)> = Vec::new();
         for layer in comp.layers.iter().rev().filter(|l| l.shown(&items)) {
-            let Some((from, to)) = layer.range(comp) else { continue };
+            let Some((from, to)) = layer.range(comp, &items) else { continue };
             let head = &layer.head;
             let on = head.is_video_enabled() && !head.is_guide() && (!solo || head.is_solo());
             let Some(c) = clip(comp, layer, &comps, (from, to, on), &items, &index, &mut known, &mut edit) else { continue };
@@ -113,8 +113,14 @@ impl<'f, 'a> Placed<'f, 'a> {
         !self.head.is_null_object() && (self.title() || (self.head.layer_type == LayerType::Av && source()))
     }
     /// First comp frame, and one past the last.
-    fn range(&self, comp: &Comp) -> Option<(i64, i64)> {
-        let (a, b) = (self.head.in_point()?.to_f64()? * comp.fps, self.head.out_point()?.to_f64()? * comp.fps);
+    fn range(&self, comp: &Comp, items: &HashMap<u32, Item>) -> Option<(i64, i64)> {
+        let mut at = (self.head.in_point()?.to_f64()?, self.head.out_point()?.to_f64()?);
+        let remapped = self.property("ADBE Time Remapping").is_some_and(|p| p.is_animated());
+        let item = self.head.source_id.and_then(|id| items.get(&id));
+        if let Some(length) = item.filter(|_| !remapped).and_then(|i| seconds(i, &i.footage()?)) {
+            at = inside(at, self.start, self.stretch, length);
+        }
+        let (a, b) = (at.0 * comp.fps, at.1 * comp.fps);
         // Backwards, out comes first and is not shown itself. After Effects plays both a hair (under a
         // hundredth of a frame) before what the file says.
         let (from, to) = if self.stretch < 0.0 { ((b - 0.003).floor() as i64 + 1, (a - 0.003).ceil() as i64) } else { (a.round() as i64, b.round() as i64) };
@@ -229,17 +235,31 @@ fn file(item: &Item, f: &Footage, name: &str, comp: &Comp, edit: &mut Edit, firs
         edit.notes.push(format!("placeholder without a file: {name}"));
     }
     m.still = f.native_frame_rate == 0;
+    m.sequence = f.is_sequence && !m.still;
     if !m.still {
         let set = item.conform_frame_rate();
         let whole = f64::from(set.unwrap_or(f.native_frame_rate));
         // The project rounds the rate of a file, so 24 can be 23.976: then it is taken to be the comp's.
         m.rate = Some(if (whole - comp.fps).abs() < 1.0 { comp.rate } else { FrameRate::from_f64(whole) });
-        m.duration = f.duration.and_then(|d| d.to_f64()).map(|d| Tick((d * TICKS * f64::from(f.native_frame_rate) / whole).round() as i64));
+        m.duration = seconds(item, f).map(|d| Tick((d * TICKS).round() as i64));
         if set.is_some_and(|s| s != f.native_frame_rate) && first {
             edit.notes.push(format!("read at {whole} fps instead of the file's own {}, check its frames: {}", f.native_frame_rate, m.name));
         }
     }
     m
+}
+
+/// How long a file plays in After Effects, at the rate set for it.
+fn seconds(item: &Item, f: &Footage) -> Option<f64> {
+    let set = item.conform_frame_rate().map_or(1.0, |s| f64::from(f.native_frame_rate) / f64::from(s));
+    f.duration.and_then(|d| d.to_f64()).map(|d| d * set).filter(|d| f.native_frame_rate != 0 && *d > 0.0)
+}
+
+/// After Effects ends a layer where its source ends, whatever the file says.
+fn inside((a, b): (f64, f64), start: f64, stretch: f64, length: f64) -> (f64, f64) {
+    let (x, y) = (start, start + length * stretch);
+    let (low, high) = (x.min(y), x.max(y));
+    (a.clamp(low, high), b.clamp(low, high))
 }
 
 /// The blending modes other formats have too, by the number in the file.
@@ -529,4 +549,19 @@ fn fewest(list: &[[f64; 2]], near: f64) -> Vec<usize> {
         }
     }
     keep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inside;
+
+    #[test]
+    fn a_layer_ends_where_its_source_ends() {
+        // Two seconds of pictures from 4 s on.
+        assert_eq!(inside((4.0, 9.0), 4.0, 1.0, 2.0), (4.0, 6.0));
+        assert_eq!(inside((4.5, 5.5), 4.0, 1.0, 2.0), (4.5, 5.5));
+        assert_eq!(inside((3.0, 9.0), 4.0, 2.0, 2.0), (4.0, 8.0));
+        // Backwards the layer runs from its start down.
+        assert_eq!(inside((6.0, 1.0), 6.0, -1.0, 2.0), (6.0, 4.0));
+    }
 }

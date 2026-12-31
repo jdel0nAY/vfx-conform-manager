@@ -151,38 +151,109 @@ fn exr_primaries(path: &str) -> Option<&'static str> {
 
 /// Raw frames from a file, starting exactly at frame `first`.
 pub struct Frames {
-    child: Child,
+    child: Option<Child>,
     size: usize,
+    rate: FrameRate,
+    /// What comes after the input.
+    tail: Vec<String>,
+    numbers: Option<Numbers>,
+}
+
+/// The numbered pictures of a sequence, from the next one to read.
+struct Numbers {
+    first: String,
+    at: i64,
+    /// The highest number in the folder, looked up when one is missing.
+    last: Option<i64>,
+    empty: Vec<u8>,
+}
+
+/// The path of picture `n` of a sequence, counted from its first file.
+pub fn picture(first: &str, n: i64) -> Option<String> {
+    let (head, digits, tail) = numbered(first)?;
+    Some(format!("{head}{:0w$}{tail}", digits.parse::<i64>().ok()? + n, w = digits.len()))
+}
+
+fn last_picture(first: &str) -> Option<i64> {
+    let name = |p: &str| numbered(p.rsplit(['/', '\\']).next().unwrap_or(p));
+    let (head, digits, tail) = name(first)?;
+    let start: i64 = digits.parse().ok()?;
+    let files = std::fs::read_dir(std::path::Path::new(first).parent()?).ok()?;
+    files.flatten().filter_map(|f| name(&f.file_name().to_string_lossy())).filter(|n| n.0 == head && n.2 == tail && n.1.len() == digits.len()).filter_map(|n| n.1.parse::<i64>().ok()).max().map(|n| n - start)
 }
 
 impl Frames {
-    /// `filter` must end in the pixel format and size that give `size` bytes a frame.
+    /// `filter` must end in the pixel format and size that give `size` bytes a frame. A picture that is
+    /// missing inside a numbered sequence comes as black, so the ones after it keep their place.
     pub fn open(path: &str, sequence: bool, rate: FrameRate, first: i64, filter: &str, pix: &str, size: usize) -> Result<Frames> {
-        let mut c = tool("ffmpeg");
-        c.args(["-v", "error", "-nostdin"]);
-        // Pictures are opened by number: ffmpeg's own seek in a sequence can land one early.
-        let numbers = numbered(path).filter(|_| sequence);
-        let by_number = numbers.and_then(|(h, d, t)| Some(format!("{h}{:0w$}{t}", d.parse::<i64>().ok()? + first.max(0), w = d.len())));
-        if first > 0 && by_number.is_none() {
-            // Half a frame early: the wanted frame is the first one at or after this time.
-            c.args(["-ss", &format!("{:.6}", (first as f64 - 0.5) / rate.as_f64())]);
+        let tail = ["-an", "-sn", "-dn", "-fps_mode", "passthrough", "-vf", filter, "-pix_fmt", pix, "-f", "rawvideo", "-"].map(String::from).to_vec();
+        let mut empty = Vec::new();
+        if sequence && numbered(path).is_some() {
+            empty = vec![0; size];
+            if pix == "yuv420p" {
+                empty[..size * 2 / 3].fill(16);
+                empty[size * 2 / 3..].fill(128);
+            }
         }
-        c.args(input_args(by_number.as_deref().unwrap_or(path), sequence, rate));
-        c.args(["-an", "-sn", "-dn", "-fps_mode", "passthrough", "-vf", filter, "-pix_fmt", pix, "-f", "rawvideo", "-"]);
-        let child = c.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("ffmpeg could not be started ({e})"))?;
-        Ok(Frames { child, size })
+        let mut f = Frames { child: None, size, rate, tail, numbers: None };
+        if empty.is_empty() {
+            // Half a frame early: the wanted frame is the first one at or after this time.
+            let seek = if first > 0 { vec!["-ss".into(), format!("{:.6}", (first as f64 - 0.5) / rate.as_f64())] } else { vec![] };
+            f.start(seek.into_iter().chain(input_args(path, sequence, rate)).collect())?;
+        } else {
+            f.numbers = Some(Numbers { first: path.into(), at: first.max(0), last: None, empty });
+        }
+        Ok(f)
+    }
+    fn start(&mut self, input: Vec<String>) -> Result<()> {
+        self.stop();
+        let mut c = tool("ffmpeg");
+        c.args(["-v", "error", "-nostdin"]).args(input).args(&self.tail);
+        self.child = Some(c.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("ffmpeg could not be started ({e})"))?);
+        Ok(())
+    }
+    fn stop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+    fn read(&mut self, buf: &mut [u8]) -> bool {
+        self.child.as_mut().and_then(|c| c.stdout.as_mut()).is_some_and(|o| o.read_exact(buf).is_ok())
     }
     /// The next frame into `buf`; false at the end.
     pub fn next(&mut self, buf: &mut Vec<u8>) -> bool {
         buf.resize(self.size, 0);
-        self.child.stdout.as_mut().is_some_and(|o| o.read_exact(buf).is_ok())
+        let Some(mut n) = self.numbers.take() else { return self.read(buf) };
+        let more = self.numbered_next(&mut n, buf);
+        self.numbers = Some(n);
+        more
+    }
+    /// Pictures are opened by number: ffmpeg's own seek in a sequence can land one early, and it stops at a missing one.
+    fn numbered_next(&mut self, n: &mut Numbers, buf: &mut [u8]) -> bool {
+        let Some(file) = picture(&n.first, n.at) else { return false };
+        if std::path::Path::new(&file).exists() {
+            if self.read(buf) || (self.start(input_args(&file, true, self.rate)).is_ok() && self.read(buf)) {
+                n.at += 1;
+                return true;
+            }
+        }
+        self.stop();
+        if n.last.is_none() {
+            n.last = last_picture(&n.first);
+        }
+        if n.last.is_none_or(|l| n.at > l) {
+            return false;
+        }
+        buf.copy_from_slice(&n.empty);
+        n.at += 1;
+        true
     }
 }
 
 impl Drop for Frames {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop();
     }
 }
 
