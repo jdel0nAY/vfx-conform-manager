@@ -53,19 +53,19 @@ The chart through those effects, with four small configs: in a fresh session eve
 
 **First run, 27 December 2026, Premiere 26.0.0, Resolve 19.1.3.7, After Effects 26.5: failed, and useful.** Our own round trip could not see these, because the reader and the writer had the same mistake:
 - Final Cut XML counts the frames of a retimed clip, not of its file, and a backwards clip from its end. We counted source frames, so those shots played the wrong part. Fixed both ways, with the numbers of that run as a test (`core/src/retime.rs`).
-- Resolve listed a dissolve between clips that meet at the cut and did not mix it. The edges are now written the way Premiere and Resolve write them, under the dissolve. **Not confirmed in Resolve yet.**
+- Resolve listed a dissolve between clips that meet at the cut and did not mix it. The edges are now written the way Premiere and Resolve write them, under the dissolve. It was not enough, see the second run.
 - Premiere drops the blending mode "overlay" on import. The check for Premiere says so now, and the edit above no longer has one.
 - Resolve opens a nest into its clips. The comparison and the import script accept that.
-- Premiere and After Effects mixed see-through layers in linear light. In Premiere that is a sequence setting, named in the check; an empty After Effects project is now set to mix like an editing app when the view is off. **Not confirmed yet.**
+- Premiere and After Effects mixed see-through layers in linear light. In Premiere that is a sequence setting, named in the check; an empty After Effects project is now set to mix like an editing app when the view is off. It was not enough, see the second run.
 
 The exported ProRes 4444 file opened and played in Premiere and in Resolve.
 
 **Second run, 29 December 2026, same versions: failed, with less wrong.** Speed changes, backwards clips and the opened nest are right in all three. Wrong pictures of 448: Premiere 31, Resolve 74, After Effects 101.
-- Resolve still did not mix the dissolves. It held the first clip until their end. Our file did not say how far a dissolve goes; both Premiere and Resolve then noted it as 0 to 0 in their own exports. It says 0 to 1 now. **Not confirmed in Resolve.**
-- Premiere imports a freeze (speed 0%) as 100%. For Premiere it is now a clip so slow that it stays on its frame. **Not confirmed.**
+- Resolve still did not mix the dissolves. It held the first clip until their end. Our file did not say how far a dissolve goes; both Premiere and Resolve then noted it as 0 to 0 in their own exports. It says 0 to 1 now. Confirmed in the third run.
+- Premiere imports a freeze (speed 0%) as 100%. For Premiere it is now a clip so slow that it stays on its frame. Confirmed in the third run.
 - Premiere drops "subtract" too. The check says so, and the edit no longer has it.
 - In Premiere, see-through layers match once "Composite in Linear Color" is off. It is on after an import.
-- After Effects had "Linearize working color space" on, which keeps linear blending on. The script now switches both off in an empty project and says so when it cannot. **Not confirmed.**
+- After Effects had "Linearize working color space" on, which keeps linear blending on. The script now switches both off in an empty project and says so when it cannot. Confirmed in the third run.
 - Between two source frames of the 50% clip Resolve shows the next one, Premiere and After Effects the one before. The check for Resolve says so, and the picture comparison allows it there; under the second dissolve those six frames are left out.
 - Premiere's XML of that clip read back 3 source frames early: under a dissolve it writes as many extra source frames as the dissolve has, whatever the speed. The reader knows that now, with Premiere's own lines as a test.
 
@@ -73,12 +73,15 @@ The exported ProRes 4444 file opened and played in Premiere and in Resolve.
 
 **Third run, 30 December 2026, same versions: one fault left.** Wrong pictures of 448: Premiere 0, Resolve 24, After Effects 23.
 - Right now: both dissolves in Resolve, the freeze in Premiere, mixing in After Effects, and the whole picture in Premiere.
-- The freeze moved in Resolve, and After Effects was built from what Resolve saved. We still wrote it as 0% there. The probe shows that 1% holds in both applications and 0% in neither, so both get 1% now. **Not confirmed in the whole edit.**
+- The freeze moved in Resolve, and After Effects was built from what Resolve saved. We still wrote it as 0% there. The probe shows that 1% holds in both applications and 0% in neither, so both get 1% now. Confirmed in the fourth run.
 - The 24th in Resolve is the last frame, which shows the next source frame as said above; the comparison had nothing to hold it against and now leaves it out.
 - Premiere's XML of the freeze was read as a clip at 1%. It is read as a freeze now.
 - After Effects starts new projects with the settings of the last one, so the script also changed those. It says so now.
 
+**Fourth run, 30 December 2026, commit 06a6c89, same versions: passed in all three.** The same cut list from Premiere (project and XML), Resolve and After Effects, and 0 wrong pictures of 448 in each. The worst 16th of a picture differs by 6 of 255 in Premiere, 11 in Resolve (the limit is 12) and 3 in After Effects. The freeze holds source frame 33 in all three. Premiere's files are those of the third run, compared again; what is written for it had not changed.
+For Resolve, seven pictures are not compared: six under the dissolve into the half speed clip, and the last one. In the rest of that clip the next source frame also counts as right. "Overlay" and "subtract" are not in the edit, because Premiere does not import them. It is one made-up edit at 24 fps, not a real job.
+
 ## Not covered yet
-The Premiere and Resolve handoffs have not passed in those applications yet, see above. Outside them, every sequence of 129 Premiere projects and 18 After Effects projects was written as XML and read back (27 December 2026): of 579 sequences and comps, 13 held only titles, and in the rest, titles aside, the only differences were width and height scaled apart, keys between two frames and blending modes the format does not have.
+In Premiere, Resolve and After Effects the handoffs have only been run with the one edit above. Outside them, every sequence of 129 Premiere projects and 18 After Effects projects was written as XML and read back (27 December 2026): of 579 sequences and comps, 13 held only titles, and in the rest, titles aside, the only differences were width and height scaled apart, keys between two frames and blending modes the format does not have.
 
 The window on Windows was tried by hand on 26 December 2026 (dialogs, dropping, playing, color, both builds, "Show"); its layout has changed since. Not tried: files straight from a camera (their own color notes were made up for the test), MXF/R3D/BRAW media, After Effects' own handling of drop-frame start times.
