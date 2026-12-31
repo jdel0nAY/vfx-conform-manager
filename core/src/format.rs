@@ -87,7 +87,34 @@ pub fn read(path: &std::path::Path) -> Result<Format> {
     parse(&source).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// What the window shows and uses of a format file.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct FormatView {
+    pub file: String,
+    pub egg: Option<String>,
+    pub prefix: Option<String>,
+    pub step: Option<i64>,
+    pub pad: Option<usize>,
+    pub handles: Option<i64>,
+}
+
+/// `eggz-conform.json` in the folder of the first edit, read; `None` when there is none.
+pub fn beside(first_edit: &std::path::Path) -> Result<Option<(std::path::PathBuf, Format)>> {
+    let Some(file) = first_edit.parent().map(|d| d.join("eggz-conform.json")).filter(|p| p.is_file()) else { return Ok(None) };
+    let f = read(&file)?;
+    Ok(Some((file, f)))
+}
+
 impl Format {
+    /// What the edit's files do not say, from the format: its first frame rate and its picture size.
+    pub fn read_options(&self) -> crate::ReadOptions {
+        crate::ReadOptions { rate: self.fps.first().map(|r| crate::job::typed_rate(*r)), size: self.size }
+    }
+
+    pub fn view(&self, file: &std::path::Path) -> FormatView {
+        FormatView { file: file.display().to_string(), egg: self.egg.clone(), prefix: self.prefix.clone(), step: self.step, pad: self.pad, handles: self.handles }
+    }
+
     /// What a sequence has that the format does not expect: its frame rate and picture size.
     pub fn notes(&self, name: &str, rate: FrameRate, width: u32, height: u32) -> Vec<String> {
         let mut out = Vec::new();
@@ -133,6 +160,24 @@ mod tests {
         assert!(parse(r#"{"schema":1,"shots":{"prefix":"../x"}}"#).unwrap_err().contains("prefix"));
         assert!(parse(r#"{"schema":1,"resolution":[1920]}"#).unwrap_err().contains("resolution"));
         assert!(parse(r#"{"schema":1,"fps":[0]}"#).unwrap_err().contains("fps"));
+    }
+
+    #[test]
+    fn beside_finds_the_file_next_to_the_edit() {
+        let d = std::env::temp_dir().join(format!("vcm_fmt_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let edit = d.join("cut.xml");
+        assert!(beside(&edit).unwrap().is_none());
+        std::fs::write(d.join("eggz-conform.json"), r#"{"schema":1,"egg":{"name":"FRANKY"},"shots":{"prefix":"FR","step":5,"pad":3},"handles":12,"fps":[25],"resolution":[1920,1080]}"#).unwrap();
+        let (file, f) = beside(&edit).unwrap().unwrap();
+        let v = f.view(&file);
+        assert_eq!((v.prefix.as_deref(), v.step, v.pad, v.handles, v.egg.as_deref()), (Some("FR"), Some(5), Some(3), Some(12), Some("FRANKY")));
+        let o = f.read_options();
+        assert_eq!(o.size, Some((1920, 1080)));
+        assert!((o.rate.unwrap().as_f64() - 25.0).abs() < 1e-9);
+        std::fs::write(d.join("eggz-conform.json"), r#"{"schema":2}"#).unwrap();
+        assert!(beside(&edit).unwrap_err().contains("schema 2"));
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]

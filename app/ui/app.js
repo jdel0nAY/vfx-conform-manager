@@ -38,9 +38,16 @@ async function run(text, name, args, stoppable) {
 }
 async function update(text, name, args, stoppable) {
   const r = await run(text, name, args, stoppable);
-  if (r) { status(""); take(r); }
+  if (r) { status(""); take(r); if (name === "open") await useFormat(); }
   // A set of movies can fail on the last one, and a config can lack a choice; show what did arrive.
   else if ((name === "set_reference" || name === "set_ocio") && v) { const w = await call("view").catch(() => null); if (w) take(w); }
+}
+// The production's settings from EGGZ (eggz-conform.json beside the edit): shot name and handles start from them.
+async function useFormat() {
+  const f = await call("format_file").catch(() => null);
+  if (f?.prefix) $("prefix").value = f.prefix;
+  if (f?.handles != null) $("handles").value = f.handles;
+  if (f) status(`Format from EGGZ${f.egg ? `: ${f.egg}` : ""}. Shot names ${f.prefix || "SH"}_${String(f.step || 10).padStart(f.pad || 4, "0")}, ${f.handles ?? +$("handles").value} frames of handles.`, "", "Close", () => status(""));
 }
 function take(r) {
   const file = !v || v.path !== r.path, other = file || v.seq !== r.seq;

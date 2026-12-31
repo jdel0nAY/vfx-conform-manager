@@ -52,6 +52,13 @@ try:
     time.sleep(1.5)
     expect("opens wide, with room for the viewer", js("return document.getElementById('app').clientWidth>=1000?'wide':'narrow '+document.getElementById('app').clientWidth"), "wide")
     drop("broken.edl"); expect("a broken file says so", text("start"), "no picture clips")
+    # The format file from EGGZ beside an edit sets the shot name and handles; a newer one stops the open.
+    os.makedirs(out + "/fmt"); shutil.copy(here + "/truth.edl", out + "/fmt/cut.edl")
+    open(out + "/fmt/eggz-conform.json", "w").write('{"schema":1,"egg":{"name":"FRANKY"},"shots":{"prefix":"FR"},"handles":12}')
+    drop("fmt/cut.edl"); expect("the format file sets the shot name", js("return document.getElementById('prefix').value"), "FR"); expect("and the handles", js("return document.getElementById('handles').value"), "12"); expect("and says where it came from", text("status"), "Format from EGGZ: FRANKY")
+    js("document.getElementById('prefix').value='SH';document.getElementById('handles').value='8'")
+    open(out + "/fmt/eggz-conform.json", "w").write('{"schema":2}')
+    drop("fmt/cut.edl"); expect("a newer format file stops the open", text("status") + " " + text("start"), "schema 2")
     # A list says neither size nor rate: both are asked for, filled in, and can be changed again.
     drop("truth.edl"); expect("asks for size and rate", text("guess"), "does not say its size or frame rate"); expect("shows the rate it guessed", js("return document.getElementById('fps').value"), "24"); expect("and the size", js("return wpx.value+'x'+hpx.value"), "1920x1080")
     drop("footage"); expect("offers the footage's size", text("same"), "Footage is 640x360"); shot("ask"); click("same"); idle(); expect("takes it", text("facts"), "640x360 24 fps")
