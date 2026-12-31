@@ -177,6 +177,13 @@ pub fn link(edit: &mut Edit, place: &Path, probe: &dyn Fn(&str) -> Result<Probe>
                 fits = covering;
             }
         }
+        if fits.len() > 1 {
+            // Or the folders: one file sits below this folder just as the edit says.
+            let deepest = fits.iter().filter_map(|(f, _)| same_place(&edit.media[i], root, &f.path)).max();
+            if deepest.is_some() {
+                fits.retain(|(f, _)| same_place(&edit.media[i], root, &f.path) == deepest);
+            }
+        }
         match fits.len() {
             0 => report.missing.push(label),
             1 => {
@@ -189,6 +196,13 @@ pub fn link(edit: &mut Edit, place: &Path, probe: &dyn Fn(&str) -> Result<Probe>
         }
     }
     Ok(report)
+}
+
+/// How many folders below `root` lead to `path`, when the edit's own path ends in the same ones.
+fn same_place(m: &Media, root: &Path, path: &str) -> Option<usize> {
+    let folders = |p: &str| p.to_lowercase().replace('\\', "/").rsplit_once('/').map(|x| x.0.split('/').map(String::from).collect::<Vec<_>>()).unwrap_or_default();
+    let (named, below) = (folders(m.path.as_deref()?), folders(&Path::new(path).strip_prefix(root).ok()?.to_string_lossy()));
+    (!below.is_empty() && named.ends_with(&below)).then_some(below.len())
 }
 
 /// How many source frames the edit needs from a file, counted from its first frame.

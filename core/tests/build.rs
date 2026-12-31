@@ -113,6 +113,32 @@ fn package_reads_back_the_same_dissolves_included() {
     assert_eq!(got, want);
 }
 
+/// CG renders carry the same name in every version folder; the edit says which one it uses.
+#[test]
+fn the_edits_own_folders_tell_files_of_the_same_name_apart() {
+    let dir = std::env::temp_dir().join(format!("vcm-folders-{}", std::process::id()));
+    for v in ["v126", "v127"] {
+        std::fs::create_dir_all(dir.join(v).join("beauty")).unwrap();
+        for n in 1..5 {
+            std::fs::write(dir.join(v).join(format!("beauty/main.{n:04}.exr")), "").unwrap();
+        }
+    }
+    let probe = |_: &str| Ok(Probe { width: 1920, height: 1080, rate: Some(FrameRate::FPS_24), frames: Some(4), ..Default::default() });
+    let run = |folder: &str| {
+        let mut m = media("main.0001.exr", false);
+        m.path = Some(format!("D:\\show\\Images\\{folder}\\main.0001.exr"));
+        m.start_tc = None;
+        let mut e = edit(vec![seq("S", vec![vec![clip(0, 0, 4, 0)]])], vec![m]);
+        let r = link::link(&mut e, &dir, &probe).unwrap();
+        (e.media[0].link.as_ref().map(|l| l.path.replace('\\', "/")), r.ambiguous.len())
+    };
+    let (right, gone) = (run("V126\\beauty"), run("v125\\beauty"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(right.0.unwrap().ends_with("v126/beauty/main.0001.exr"));
+    // Another version is not the one the edit names.
+    assert_eq!(gone, (None, 1));
+}
+
 #[test]
 fn linking_never_guesses_between_two_files_and_follows_timecode() {
     let dir = std::env::temp_dir().join(format!("vcm-link-{}", std::process::id()));
